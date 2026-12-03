@@ -136,6 +136,15 @@ export const projectRows = [
   },
 ];
 
+/** How an invoice was paid: nothing recorded, as on every unpaid invoice and on one marked paid before this existed. */
+export const noPayment = {
+  receivedPaise: null,
+  tdsPercent: null,
+  receiptRate: null,
+  transferFeePaise: null,
+  inwardGstPaise: null,
+};
+
 const dollars = {
   currencyCode: 'USD',
   currencySymbol: '$',
@@ -169,6 +178,7 @@ export const invoiceRows = [
     number: 'INV-001',
     description: 'October retainer',
     ...dollars,
+    ...noPayment,
     subtotalCents: 3_600_000,
     discountPercent: 0,
     amountCents: 3_600_000,
@@ -191,6 +201,7 @@ export const invoiceRows = [
     number: 'INV-002',
     description: null,
     ...dollars,
+    ...noPayment,
     subtotalCents: 1_200_000,
     discountPercent: 0,
     amountCents: 1_200_000,
@@ -229,6 +240,7 @@ export const inrInvoiceRow = {
   issueDate: '2026-10-05',
   dueDate: '2026-10-20',
   paidDate: null,
+  ...noPayment,
   periodStart: null,
   periodEnd: null,
   lineItems: [line(4, 3, 'Mobile app build', 1, 20_000_000)],

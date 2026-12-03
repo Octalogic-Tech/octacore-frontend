@@ -5,6 +5,7 @@ import {
   emailDraftBody,
   inrInvoiceRow,
   invoiceRows,
+  noPayment,
   projectRows,
   resourceRows,
 } from '@/test/fixtures/projects';
@@ -318,6 +319,39 @@ describe('invoice row schema', () => {
     ['a readable issue date', { ...invoiceRows[0], issueDate: '15/10/2026' }],
     ['a readable paid date', { ...invoiceRows[0], paidDate: 'yesterday' }],
   ])('rejects an invoice row without %s', (_label, row) => {
+    expect(invoiceRowsSchema.safeParse([row]).success).toBe(false);
+  });
+
+  it('reads the payment details as null until the invoice is paid, and as numbers once they are', () => {
+    const [unpaid] = invoiceRowsSchema.parse([
+      { ...invoiceRows[1], ...noPayment },
+    ]);
+    expect(unpaid).toMatchObject(noPayment);
+
+    const details = {
+      receivedPaise: 8_300_000,
+      tdsPercent: null,
+      receiptRate: 83.456789,
+      transferFeePaise: 25_000,
+      inwardGstPaise: 4_500,
+    };
+    const [paid] = invoiceRowsSchema.parse([{ ...invoiceRows[0], ...details }]);
+    expect(paid).toMatchObject(details);
+  });
+
+  it.each([
+    'receivedPaise',
+    'tdsPercent',
+    'receiptRate',
+    'transferFeePaise',
+    'inwardGstPaise',
+  ])('rejects an invoice row without its %s', (field) => {
+    const row = { ...invoiceRows[0], [field]: undefined };
+    expect(invoiceRowsSchema.safeParse([row]).success).toBe(false);
+  });
+
+  it('rejects received paise that are not whole', () => {
+    const row = { ...invoiceRows[0], receivedPaise: 1.5 };
     expect(invoiceRowsSchema.safeParse([row]).success).toBe(false);
   });
 });

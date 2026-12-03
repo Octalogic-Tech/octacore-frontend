@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { coreApi } from '@/lib/core-api';
 import { envelope } from '@/test/fake-adapter';
+import { noPayment } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
 import { OverviewPage } from './overview-page';
 
@@ -74,6 +75,7 @@ const invoice = (
   issueDate: '2026-10-01',
   dueDate,
   paidDate,
+  ...noPayment,
   periodStart: null,
   periodEnd: null,
   lineItems: [],

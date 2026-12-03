@@ -10,16 +10,17 @@ import {
 } from 'react-icons/lu';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { IconButton } from '@/components/ui/icon-button';
-import { localToday } from '@/lib/format';
 import { useDeleteInvoice, useSetInvoicePaid } from './api';
 import { InvoiceEmailDialog } from './invoice-email-dialog';
+import { InvoicePaidDialog } from './invoice-paid-dialog';
 import { downloadInvoicePdf, notSetUpMessage } from './invoice-pdf';
+import { hasPaymentDetails } from './invoice-payment';
 import { InvoicePreviewDialog } from './invoice-preview-dialog';
 import type { InvoiceRow } from './schema';
 
 /**
- * What a person can do to one invoice from a table row: preview it, download it, email it, mark it paid or unpaid,
- * edit it and delete it. A project's Invoices tab and the Invoices page both list invoices this way, so the actions
+ * What a person can do to one invoice from a table row: preview it, download it, email it, mark it paid (a dialog asks
+ * how it was paid) or unpaid (which clears that, so it asks first when something was recorded), edit it and delete it. A project's Invoices tab and the Invoices page both list invoices this way, so the actions
  * live here once. Editing is the page's own (its form needs the invoice's project), so the page hands over what Edit
  * does.
  *
@@ -33,6 +34,8 @@ export function useInvoiceActions(fallbackFocusId: string) {
     null
   );
   const [paidFailed, setPaidFailed] = useState(false);
+  const [paying, setPaying] = useState<InvoiceRow | null>(null);
+  const [unmarking, setUnmarking] = useState<InvoiceRow | null>(null);
   const [previewing, setPreviewing] = useState<InvoiceRow | null>(null);
   const [emailing, setEmailing] = useState<InvoiceRow | null>(null);
   // The one line about a document action: a download that failed, or an email that went out.
@@ -41,16 +44,24 @@ export function useInvoiceActions(fallbackFocusId: string) {
     text: string;
   } | null>(null);
 
-  async function togglePaid(invoice: InvoiceRow) {
+  /** Straight to unpaid, for an invoice with nothing recorded to lose. */
+  async function markUnpaid(invoice: InvoiceRow) {
     setPaidFailed(false);
     try {
-      await setPaid.mutateAsync({
-        id: invoice.id,
-        paidDate: invoice.paidDate ? null : localToday(),
-      });
+      await setPaid.mutateAsync({ id: invoice.id, paidDate: null });
     } catch {
       setPaidFailed(true);
     }
+  }
+
+  function toggle(invoice: InvoiceRow) {
+    // Whichever way it goes from here, an old failure is no longer the page's news.
+    setPaidFailed(false);
+    if (!invoice.paidDate) {
+      setNotice(null);
+      setPaying(invoice);
+    } else if (hasPaymentDetails(invoice)) setUnmarking(invoice);
+    else void markUnpaid(invoice);
   }
 
   async function download(invoice: InvoiceRow) {
@@ -119,7 +130,7 @@ export function useInvoiceActions(fallbackFocusId: string) {
           }`}
           icon={invoice.paidDate ? LuUndo2 : LuCircleCheck}
           disabled={setPaid.isPending}
-          onClick={() => void togglePaid(invoice)}
+          onClick={() => toggle(invoice)}
         />
         <IconButton
           label={`Edit ${invoice.number}`}
@@ -137,6 +148,30 @@ export function useInvoiceActions(fallbackFocusId: string) {
 
   const dialogs: ReactNode = (
     <>
+      <InvoicePaidDialog
+        open={paying !== null}
+        onOpenChange={(open) => {
+          if (!open) setPaying(null);
+        }}
+        invoice={paying}
+        fallbackFocusId={fallbackFocusId}
+      />
+
+      <ConfirmDialog
+        open={unmarking !== null}
+        onOpenChange={(open) => {
+          if (!open) setUnmarking(null);
+        }}
+        title={`Mark ${unmarking?.number ?? ''} unpaid?`}
+        description="This clears the payment details recorded for it."
+        confirmLabel="Mark unpaid"
+        fallbackFocusId={fallbackFocusId}
+        onConfirm={async () => {
+          if (unmarking)
+            await setPaid.mutateAsync({ id: unmarking.id, paidDate: null });
+        }}
+      />
+
       <ConfirmDialog
         open={invoiceToDelete !== null}
         onOpenChange={(open) => {
