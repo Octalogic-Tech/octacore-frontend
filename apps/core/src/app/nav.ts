@@ -48,7 +48,10 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Admin',
     roles: ['admin'],
-    items: [{ label: 'Users', to: '/users' }],
+    items: [
+      { label: 'Users', to: '/users' },
+      { label: 'Config', to: '/config' },
+    ],
   },
   {
     label: 'Planned',
