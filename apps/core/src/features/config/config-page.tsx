@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 import { PageHeader } from '@/components/page-header';
 import { QueryBoundary } from '@/components/query-boundary';
@@ -64,16 +64,28 @@ function ConfigForm({ config }: { config: Config }) {
     register,
     handleSubmit,
     reset,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty, dirtyFields },
   } = useForm<ConfigFormValues>({
     resolver: zodResolver(configFormSchema),
     defaultValues: toFormValues(config),
   });
 
+  // When the service holds newer values (another admin saved, or a refetch), the fields nobody has edited show them;
+  // what the person typed stays.
+  useEffect(() => {
+    reset(toFormValues(config), { keepDirtyValues: true });
+  }, [config, reset]);
+
   const submit = handleSubmit(async (values) => {
     setOutcome(null);
+    // Only what was changed: a save must never write back a value this form has not touched.
+    const changed = Object.fromEntries(
+      Object.entries(dirtyFields)
+        .filter(([, dirty]) => dirty)
+        .map(([key]) => [key, values[key as keyof ConfigFormValues]])
+    ) as Partial<ConfigFormValues>;
     try {
-      const saved = await update.mutateAsync(values);
+      const saved = await update.mutateAsync(changed);
       reset(toFormValues(saved));
       setOutcome({ saved: true });
     } catch (error) {
@@ -181,7 +193,7 @@ function ConfigForm({ config }: { config: Config }) {
         </p>
       ) : null}
       <div>
-        <Button type="submit" disabled={isSubmitting}>
+        <Button type="submit" disabled={isSubmitting || !isDirty}>
           Save
         </Button>
       </div>

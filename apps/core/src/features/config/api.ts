@@ -12,11 +12,14 @@ export function useConfig() {
   });
 }
 
-/** Sends every value in the form; the service changes the ones sent. Its answer is the row as saved. */
+/**
+ * Sends only the values the person changed: the service changes just the ones sent, so a value someone else saved in
+ * the meantime is never written back. Its answer is the row as saved.
+ */
 export function useUpdateConfig() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async (values: ConfigFormValues) =>
+    mutationFn: async (values: Partial<ConfigFormValues>) =>
       unwrap((await coreApi.patch('/config', values)).data, configSchema),
     onSuccess: (saved) => client.setQueryData(configKey, saved),
   });

@@ -1,9 +1,10 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { coreApi } from '@/lib/core-api';
 import { configEnvelope, configRow } from '@/test/fixtures/config';
 import { renderWithProviders } from '@/test/utils';
+import { configKey } from './api';
 import { ConfigPage } from './config-page';
 
 vi.mock('@/lib/core-api', async (importOriginal) => ({
@@ -98,11 +99,64 @@ describe('ConfigPage', () => {
         expect.objectContaining({ companyName: 'New LLP' })
       )
     );
-    const body = vi.mocked(coreApi.patch).mock.calls[0][1] as object;
-    expect(Object.keys(body)).toHaveLength(15);
-    expect(body).not.toHaveProperty('updatedDate');
+    expect(vi.mocked(coreApi.patch).mock.calls[0][1]).toEqual({
+      companyName: 'New LLP',
+    });
     expect(await screen.findByText('Saved')).toBeInTheDocument();
     expect(screen.getByLabelText('Company name')).toHaveValue('New LLP');
+  });
+
+  it('keeps Save disabled until something changes, and again after a save', async () => {
+    const user = userEvent.setup();
+    vi.mocked(coreApi.patch).mockResolvedValue({
+      data: configEnvelope({ ...configRow, companyName: 'New LLP' }),
+    });
+    renderPage();
+    const save = await screen.findByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+
+    await user.type(await nameBox(), ' Two');
+    expect(save).toBeEnabled();
+    await user.click(save);
+
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('shows what the service holds now in fields nobody edited, and never sends them', async () => {
+    const user = userEvent.setup();
+    const { client } = renderPage();
+    await nameBox();
+
+    // Another admin changes the bank account while this page is open; this person fixes a phone number.
+    vi.mocked(coreApi.get).mockResolvedValue({
+      data: configEnvelope({ ...configRow, bankAccountNumber: '000099990000' }),
+    });
+    await user.type(screen.getByLabelText('Phone'), ' 99');
+    await act(() => client.invalidateQueries({ queryKey: configKey }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Account number')).toHaveValue(
+        '000099990000'
+      )
+    );
+    expect(screen.getByLabelText('Phone')).toHaveValue(
+      `${configRow.companyPhone} 99`
+    );
+
+    vi.mocked(coreApi.patch).mockResolvedValue({
+      data: configEnvelope({
+        ...configRow,
+        bankAccountNumber: '000099990000',
+        companyPhone: `${configRow.companyPhone} 99`,
+      }),
+    });
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(coreApi.patch).toHaveBeenCalled());
+    expect(vi.mocked(coreApi.patch).mock.calls[0][1]).toEqual({
+      companyPhone: `${configRow.companyPhone} 99`,
+    });
   });
 
   it("shows the service's message and keeps what was typed when a save fails", async () => {
