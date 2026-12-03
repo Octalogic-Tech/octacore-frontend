@@ -28,9 +28,10 @@ export async function downloadInvoicePdf(invoice: {
 }
 
 /**
- * What a 503 from an invoice route means to a person: the server has not been given its company and bank details, or
- * its mail settings. A file answer (the preview and download routes ask for a blob) carries no readable message, and
- * for those routes the letterhead is the only thing that can be missing.
+ * What a 503 from an invoice route means to a person: the company, bank or tax details have not been filled in (an
+ * admin does that under Admin, then Config), or the server has no mail settings. A file answer (the preview and
+ * download routes ask for a blob) carries no readable message, so for those routes it is always the first, and the
+ * pointer names the tax details too.
  */
 export function notSetUpMessage(error: unknown): string | undefined {
   if (statusOf(error) !== 503) return undefined;
@@ -39,5 +40,5 @@ export function notSetUpMessage(error: unknown): string | undefined {
     : undefined;
   return typeof data?.message === 'string' && data.message.startsWith('Email')
     ? 'Email is not set up on the server. Ask whoever runs it to add the SMTP settings.'
-    : 'The invoice details are not set up on the server. Ask whoever runs it to add the company and bank settings.';
+    : 'The invoice details are not set up. An admin can add the company, bank and (for rupee invoices) tax details under Admin, then Config.';
 }

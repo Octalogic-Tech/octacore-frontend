@@ -90,18 +90,35 @@ describe('notSetUpMessage', () => {
     );
   });
 
-  it('says the invoice details are missing for any other 503, including one whose body is a file', () => {
+  it('points at Admin, then Config when the company and bank details are missing', () => {
     expect(
       notSetUpMessage(
         failure(503, {
-          message: 'Invoice details are not set up on the server',
+          message:
+            'Invoice details are not set up: add the company and bank details under Admin, Config',
         })
       )
     ).toBe(
-      'The invoice details are not set up on the server. Ask whoever runs it to add the company and bank settings.'
+      'The invoice details are not set up. An admin can add the company, bank and (for rupee invoices) tax details under Admin, then Config.'
     );
+  });
+
+  it('gives the same pointer when the tax details are missing', () => {
     expect(
-      notSetUpMessage(failure(503, new Blob(['{"message":"x"}'])))
-    ).toContain('invoice details');
+      notSetUpMessage(
+        failure(503, {
+          message:
+            'Tax invoice details are not set up: add the GSTIN, PAN and state under Admin, Config',
+        })
+      )
+    ).toBe(
+      'The invoice details are not set up. An admin can add the company, bank and (for rupee invoices) tax details under Admin, then Config.'
+    );
+  });
+
+  it('gives the same pointer for any other 503, including one whose body is a file', () => {
+    expect(notSetUpMessage(failure(503, new Blob(['{"message":"x"}'])))).toBe(
+      'The invoice details are not set up. An admin can add the company, bank and (for rupee invoices) tax details under Admin, then Config.'
+    );
   });
 });
