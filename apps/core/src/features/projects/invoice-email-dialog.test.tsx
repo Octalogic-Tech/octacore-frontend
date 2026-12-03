@@ -112,12 +112,15 @@ describe('InvoiceEmailDialog: the draft', () => {
 
   it('says the invoice details are not set up when the draft answers 503', async () => {
     vi.mocked(coreApi.get).mockRejectedValue(
-      failure(503, 'Invoice details are not set up on the server')
+      failure(
+        503,
+        'Invoice details are not set up: add the company and bank details under Admin, Config'
+      )
     );
     renderDialog();
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The invoice details are not set up on the server. Ask whoever runs it to add the company and bank settings.'
+      'The invoice details are not set up. An admin can add the company, bank and (for rupee invoices) tax details under Admin, then Config.'
     );
   });
 });
@@ -240,8 +243,8 @@ describe('InvoiceEmailDialog: sending', () => {
     ],
     [
       503,
-      'Invoice details are not set up on the server',
-      'The invoice details are not set up on the server. Ask whoever runs it to add the company and bank settings.',
+      'Invoice details are not set up: add the company and bank details under Admin, Config',
+      'The invoice details are not set up. An admin can add the company, bank and (for rupee invoices) tax details under Admin, then Config.',
     ],
     [
       502,

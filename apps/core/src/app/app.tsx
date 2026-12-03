@@ -6,6 +6,7 @@ import { RequireAuth } from '@/features/auth/require-auth';
 import { RequireRole } from '@/features/auth/require-role';
 import { CategoriesPage } from '@/features/categories/categories-page';
 import { ClientsPage } from '@/features/clients/clients-page';
+import { ConfigPage } from '@/features/config/config-page';
 import { TechnologiesPage } from '@/features/technologies/technologies-page';
 import { ProjectDetailPage } from '@/features/projects/project-detail-page';
 import { ProjectsPage } from '@/features/projects/projects-page';
@@ -73,6 +74,14 @@ export default function App() {
             element={
               <RequireRole role="admin">
                 <UsersPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="config"
+            element={
+              <RequireRole role="admin">
+                <ConfigPage />
               </RequireRole>
             }
           />

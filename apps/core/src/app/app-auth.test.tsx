@@ -219,6 +219,29 @@ describe('the app behind sign-in', () => {
     );
   });
 
+  it('shows the Config page under Admin to an admin', async () => {
+    renderWithContext('/config', {});
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Config' })
+    ).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(nav).getByRole('link', { name: 'Config' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+  });
+
+  it('hides the Config page and its link from a person who is not an admin', async () => {
+    renderWithContext('/config', { user: { ...adminUser, role: 'viewer' } });
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Page not found' })
+    ).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(
+      within(nav).queryByRole('link', { name: 'Config' })
+    ).not.toBeInTheDocument();
+  });
+
   it('hides the Admin group and the Users page from a person who is not an admin', async () => {
     renderWithContext('/users', { user: { ...adminUser, role: 'viewer' } });
     expect(

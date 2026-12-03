@@ -550,7 +550,8 @@ describe.skipIf(!base)(
 describe.skipIf(!base)(
   'numbering, billing period, Qty and the invoice document, on a service with no mail set up',
   () => {
-    // Run the scratch service with COMPANY_NAME and BANK_ACCOUNT_NUMBER set and SMTP_HOST blank: see the run notes.
+    // Run the scratch service with the config row's company name and bank account number filled in (PATCH /config, or the
+    // old COMPANY_NAME and BANK_ACCOUNT_NUMBER variables when the migration first runs) and SMTP_HOST blank: see the run notes.
     beforeAll(async () => {
       send = await signInLive(base as string);
     });

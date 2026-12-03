@@ -130,6 +130,7 @@ describe('App shell', () => {
       'Countries',
       'Expense types',
       'Users',
+      'Config',
     ]) {
       expect(
         within(nav).getByRole('link', { name: label })

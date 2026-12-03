@@ -145,7 +145,7 @@ describe('InvoicePreviewDialog', () => {
     );
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The invoice details are not set up on the server. Ask whoever runs it to add the company and bank settings.'
+      'The invoice details are not set up. An admin can add the company, bank and (for rupee invoices) tax details under Admin, then Config.'
     );
   });
 
