@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { coreApi, statusOf, unwrap } from '@/lib/core-api';
+import type { PaymentBody } from './invoice-payment';
 import {
   emailDraftSchema,
   invoiceDraftSchema,
@@ -241,20 +242,18 @@ export function useSaveInvoice(projectId: number) {
 }
 
 /**
- * Marks an invoice paid on a date, or unpaid with null. Refetches whether or not it worked: if the invoice was removed
- * elsewhere, the failure should leave the table showing what is really there.
+ * Marks an invoice paid on a date with how it was paid (see `PaymentBody`), or unpaid with `paidDate: null`, which the
+ * service answers by clearing those details. Refetches whether or not it worked: if the invoice was removed elsewhere,
+ * the failure should leave the table showing what is really there.
  */
 export function useSetInvoicePaid() {
   const refresh = useRefreshInvoicesAndProjects();
   return useMutation({
     mutationFn: async ({
       id,
-      paidDate,
-    }: {
-      id: number;
-      paidDate: string | null;
-    }) => {
-      await coreApi.patch(`/invoices/${id}`, { paidDate });
+      ...body
+    }: { id: number } & (PaymentBody | { paidDate: null })) => {
+      await coreApi.patch(`/invoices/${id}`, body);
     },
     onSettled: refresh,
   });

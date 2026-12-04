@@ -23,6 +23,8 @@ import { downloadCsv } from '@/lib/csv';
 import { formatDate, localToday } from '@/lib/format';
 import { formatMoney } from '@/features/expenses/money';
 import { useAllInvoices, useProjects } from '@/features/projects/api';
+import { useInvoiceActions } from '@/features/projects/invoice-actions';
+import { InvoiceFormDialog } from '@/features/projects/invoice-form-dialog';
 import { invoicesToCsv } from './csv';
 import {
   STATUS_LABELS,
@@ -40,6 +42,9 @@ import {
 } from './filters';
 
 const NONE = '—';
+
+// Every dialog returns focus here when the row it was opened from is gone: the Status filter is always on the page.
+const FALLBACK_FOCUS_ID = 'invoices-status';
 
 const STATUS_CHOICES: { value: StatusFilter; label: string }[] = [
   { value: 'active', label: 'Active' },
@@ -69,6 +74,12 @@ export function InvoicesPage() {
   const invoices = useAllInvoices();
   const projects = useProjects();
   const [filters, setFilters] = useState<InvoiceFilters>(defaultFilters);
+  const actions = useInvoiceActions(FALLBACK_FOCUS_ID);
+  // Closing only clears `open`, so the form keeps its invoice (and project) while it fades out.
+  const [editing, setEditing] = useState<{
+    open: boolean;
+    invoice?: InvoiceListRow;
+  }>({ open: false });
   // Read each render, so an invoice turns overdue at midnight without a reload.
   const today = localToday();
 
@@ -88,6 +99,10 @@ export function InvoicesPage() {
     [projectList, filters.clientId]
   );
   const inverted = isRangeInverted(filters);
+  // The form is set up from the invoice's own project: its billing type decides whether lines are hours or units.
+  const editingProject = projectList.find(
+    (project) => project.id === editing.invoice?.projectId
+  );
 
   function update(patch: Partial<InvoiceFilters>) {
     setFilters((current) => ({ ...current, ...patch }));
@@ -204,6 +219,7 @@ export function InvoicesPage() {
           The start date is after the end date.
         </p>
       ) : null}
+      {actions.messages}
 
       <Panel>
         <QueryBoundary
@@ -235,6 +251,7 @@ export function InvoicesPage() {
                     <TableHead>Due</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
                     <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -268,6 +285,11 @@ export function InvoicesPage() {
                       <TableCell>
                         <StatusBadge invoice={invoice} today={today} />
                       </TableCell>
+                      <TableCell className="whitespace-nowrap text-right">
+                        {actions.rowActions(invoice, () =>
+                          setEditing({ open: true, invoice })
+                        )}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -284,6 +306,23 @@ export function InvoicesPage() {
           )}
         </QueryBoundary>
       </Panel>
+
+      {actions.dialogs}
+
+      {editing.invoice ? (
+        <InvoiceFormDialog
+          open={editing.open}
+          onOpenChange={(open) =>
+            setEditing((current) => ({ ...current, open }))
+          }
+          projectId={editing.invoice.projectId}
+          invoice={editing.invoice}
+          billingType={editingProject?.billingType}
+          projectKey={editingProject?.key || undefined}
+          projectDiscountPercent={editingProject?.discountPercent}
+          fallbackFocusId={FALLBACK_FOCUS_ID}
+        />
+      ) : null}
     </>
   );
 }

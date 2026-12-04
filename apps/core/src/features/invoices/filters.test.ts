@@ -1,4 +1,5 @@
 import type { InvoiceRow, ProjectRow } from '@/features/projects/schema';
+import { noPayment } from '@/test/fixtures/projects';
 import {
   clientOptions,
   defaultFilters,
@@ -35,6 +36,7 @@ const invoice = (
   issueDate: '2026-11-01',
   dueDate: null,
   paidDate: null,
+  ...noPayment,
   periodStart: null,
   periodEnd: null,
   lineItems: [],

@@ -1,14 +1,5 @@
 import { useMemo, useState } from 'react';
 import {
-  LuCircleCheck,
-  LuDownload,
-  LuEye,
-  LuMail,
-  LuPencil,
-  LuTrash2,
-  LuUndo2,
-} from 'react-icons/lu';
-import {
   Link,
   useNavigate,
   useParams,
@@ -19,7 +10,6 @@ import { QueryBoundary } from '@/components/query-boundary';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { IconButton } from '@/components/ui/icon-button';
 import { LinkArrow } from '@/components/ui/link-arrow';
 import { Panel } from '@/components/ui/panel';
 import {
@@ -33,19 +23,15 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { formatMoney } from '@/features/expenses/money';
 import { statusOf } from '@/lib/core-api';
-import { formatDate, localToday } from '@/lib/format';
+import { formatDate } from '@/lib/format';
 import {
-  useDeleteInvoice,
   useDeleteProject,
   useInvoices,
   useProject,
   useProjectResources,
-  useSetInvoicePaid,
 } from './api';
-import { InvoiceEmailDialog } from './invoice-email-dialog';
+import { useInvoiceActions } from './invoice-actions';
 import { InvoiceFormDialog } from './invoice-form-dialog';
-import { downloadInvoicePdf, notSetUpMessage } from './invoice-pdf';
-import { InvoicePreviewDialog } from './invoice-preview-dialog';
 import { ProjectFormDialog } from './project-form-dialog';
 import { ProjectOverview } from './project-overview';
 import { ProjectStatusBadge } from './project-status-badge';
@@ -108,25 +94,13 @@ function ProjectDetail({ projectId }: { projectId: number }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabOf(searchParams.get('tab'));
   const removeProject = useDeleteProject();
-  const removeInvoice = useDeleteInvoice();
-  const setPaid = useSetInvoicePaid();
+  const actions = useInvoiceActions('add-invoice');
   const [projectForm, setProjectForm] = useState(false);
   const [invoiceForm, setInvoiceForm] = useState<{
     open: boolean;
     invoice?: InvoiceRow;
   }>({ open: false });
   const [deletingProject, setDeletingProject] = useState(false);
-  const [invoiceToDelete, setInvoiceToDelete] = useState<InvoiceRow | null>(
-    null
-  );
-  const [paidFailed, setPaidFailed] = useState(false);
-  const [previewing, setPreviewing] = useState<InvoiceRow | null>(null);
-  const [emailing, setEmailing] = useState<InvoiceRow | null>(null);
-  // The page's one line about a document action: a download that failed, or an email that went out.
-  const [notice, setNotice] = useState<{
-    kind: 'sent' | 'failed';
-    text: string;
-  } | null>(null);
 
   const rows = useMemo(
     () => sortInvoices(invoices.data ?? []),
@@ -142,30 +116,6 @@ function ProjectDetail({ projectId }: { projectId: number }) {
     setSearchParams(next === 'overview' ? {} : { tab: next }, {
       replace: true,
     });
-  }
-
-  async function togglePaid(invoice: InvoiceRow) {
-    setPaidFailed(false);
-    try {
-      await setPaid.mutateAsync({
-        id: invoice.id,
-        paidDate: invoice.paidDate ? null : localToday(),
-      });
-    } catch {
-      setPaidFailed(true);
-    }
-  }
-
-  async function download(invoice: InvoiceRow) {
-    setNotice(null);
-    try {
-      await downloadInvoicePdf(invoice);
-    } catch (error) {
-      setNotice({
-        kind: 'failed',
-        text: notSetUpMessage(error) ?? 'That did not download. Try again.',
-      });
-    }
   }
 
   return (
@@ -224,22 +174,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
             </TabsContent>
 
             <TabsContent value="invoices">
-              {paidFailed ? (
-                <p
-                  role="alert"
-                  className="mb-4 text-small font-semibold text-foreground"
-                >
-                  That did not save. Try again.
-                </p>
-              ) : null}
-              {notice ? (
-                <p
-                  role={notice.kind === 'failed' ? 'alert' : 'status'}
-                  className="mb-4 text-small font-semibold text-foreground"
-                >
-                  {notice.text}
-                </p>
-              ) : null}
+              {actions.messages}
 
               <Panel>
                 <QueryBoundary
@@ -304,47 +239,9 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                             )}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-right">
-                            <IconButton
-                              label={`Preview ${invoice.number}`}
-                              icon={LuEye}
-                              onClick={() => {
-                                setNotice(null);
-                                setPreviewing(invoice);
-                              }}
-                            />
-                            <IconButton
-                              label={`Download ${invoice.number}`}
-                              icon={LuDownload}
-                              onClick={() => void download(invoice)}
-                            />
-                            <IconButton
-                              label={`Email ${invoice.number}`}
-                              icon={LuMail}
-                              onClick={() => {
-                                setNotice(null);
-                                setEmailing(invoice);
-                              }}
-                            />
-                            <IconButton
-                              label={`${
-                                invoice.paidDate ? 'Mark unpaid' : 'Mark paid'
-                              } ${invoice.number}`}
-                              icon={invoice.paidDate ? LuUndo2 : LuCircleCheck}
-                              disabled={setPaid.isPending}
-                              onClick={() => void togglePaid(invoice)}
-                            />
-                            <IconButton
-                              label={`Edit ${invoice.number}`}
-                              icon={LuPencil}
-                              onClick={() =>
-                                setInvoiceForm({ open: true, invoice })
-                              }
-                            />
-                            <IconButton
-                              label={`Delete ${invoice.number}`}
-                              icon={LuTrash2}
-                              onClick={() => setInvoiceToDelete(invoice)}
-                            />
+                            {actions.rowActions(invoice, (row) =>
+                              setInvoiceForm({ open: true, invoice: row })
+                            )}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -397,39 +294,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
         }}
       />
 
-      <ConfirmDialog
-        open={invoiceToDelete !== null}
-        onOpenChange={(open) => {
-          if (!open) setInvoiceToDelete(null);
-        }}
-        title={`Delete invoice “${invoiceToDelete?.number ?? ''}”?`}
-        description="This cannot be undone."
-        confirmLabel="Delete invoice"
-        fallbackFocusId="add-invoice"
-        onConfirm={async () => {
-          if (invoiceToDelete)
-            await removeInvoice.mutateAsync(invoiceToDelete.id);
-        }}
-      />
-
-      <InvoicePreviewDialog
-        open={previewing !== null}
-        onOpenChange={(open) => {
-          if (!open) setPreviewing(null);
-        }}
-        invoice={previewing}
-        fallbackFocusId="add-invoice"
-      />
-
-      <InvoiceEmailDialog
-        open={emailing !== null}
-        onOpenChange={(open) => {
-          if (!open) setEmailing(null);
-        }}
-        invoice={emailing}
-        onSent={(text) => setNotice({ kind: 'sent', text })}
-        fallbackFocusId="add-invoice"
-      />
+      {actions.dialogs}
     </>
   );
 }

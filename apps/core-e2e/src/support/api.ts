@@ -152,6 +152,15 @@ const line = (
     amountCents: quantity * rateCents,
   });
 
+// How an invoice was paid: nothing recorded, as on every unpaid invoice.
+const noPayment = {
+  receivedPaise: null,
+  tdsPercent: null,
+  receiptRate: null,
+  transferFeePaise: null,
+  inwardGstPaise: null,
+};
+
 // Invoices from before currencies are in dollars at rate 1, with no tax.
 const dollars = {
   currencyCode: 'USD',
@@ -176,6 +185,7 @@ const invoices = (): Row[] => [
     issueDate: '2026-10-01',
     dueDate: '2026-10-31',
     paidDate: '2026-10-12',
+    ...noPayment,
     periodStart: '2026-09-01',
     periodEnd: '2026-09-30',
     lineItems: [
@@ -197,6 +207,7 @@ const invoices = (): Row[] => [
     issueDate: '2026-11-01',
     dueDate: null,
     paidDate: null,
+    ...noPayment,
     periodStart: null,
     periodEnd: null,
     lineItems: [line(3, 2, 'Ben Cho — Web', 160, 7500)],
@@ -221,6 +232,7 @@ const invoices = (): Row[] => [
     issueDate: '2026-11-02',
     dueDate: null,
     paidDate: null,
+    ...noPayment,
     periodStart: null,
     periodEnd: null,
     lineItems: [line(4, 3, 'Mobile app build', 1, 20_000_000)],

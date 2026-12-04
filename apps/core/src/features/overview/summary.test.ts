@@ -1,4 +1,5 @@
 import type { InvoiceRow, ProjectRow } from '@/features/projects/schema';
+import { noPayment } from '@/test/fixtures/projects';
 import { summarize } from './summary';
 
 // The projects' totals are in whole US cents, as the service adds them up from each invoice's `amountUsdCents`.
@@ -55,6 +56,7 @@ const invoice = (id: number, fields: Partial<InvoiceRow> = {}): InvoiceRow => ({
   issueDate: '2026-10-01',
   dueDate: null,
   paidDate: null,
+  ...noPayment,
   periodStart: null,
   periodEnd: null,
   lineItems: [],

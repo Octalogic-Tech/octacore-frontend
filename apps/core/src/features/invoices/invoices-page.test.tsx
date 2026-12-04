@@ -1,8 +1,10 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { AxiosError } from 'axios';
 import { coreApi } from '@/lib/core-api';
 import { downloadCsv } from '@/lib/csv';
 import {
+  emailDraftEnvelope,
   inrInvoiceRow,
   invoiceRows,
   invoicesEnvelope,
@@ -84,9 +86,30 @@ function serve(
       return { data: invoicesEnvelope(opts.invoices ?? invoices) };
     if (path === '/projects')
       return { data: projectsEnvelope(opts.projects ?? projects) };
+    if (/^\/invoices\/\d+\/pdf$/.test(path))
+      return { data: new Blob(['%PDF-1.4 test'], { type: 'application/pdf' }) };
+    if (/^\/invoices\/\d+\/email-draft$/.test(path))
+      return { data: emailDraftEnvelope() };
     throw new Error(`unexpected GET ${path}`);
   }) as never);
 }
+
+const failure = (status: number) =>
+  new AxiosError('failed', 'ERR_BAD_REQUEST', undefined, null, {
+    status,
+    data: {},
+    statusText: String(status),
+    headers: {},
+    config: {} as never,
+  });
+
+/** What the service answers a write with; the page never reads it. */
+const saved = {
+  data: { statusCode: 200, message: 'saved', data: {}, meta: null },
+};
+
+const gets = (path: string) =>
+  vi.mocked(coreApi.get).mock.calls.filter(([called]) => called === path);
 
 const dataRows = () => screen.getAllByRole('row').slice(1);
 const numbers = () =>
@@ -388,4 +411,359 @@ describe('InvoicesPage: states', () => {
       ).toBeInTheDocument();
     }
   );
+});
+
+describe('InvoicesPage: row actions', () => {
+  beforeEach(() => {
+    vi.mocked(URL.createObjectURL).mockReturnValue('blob:page-preview');
+  });
+
+  it('offers the project invoice tab’s actions on every invoice', async () => {
+    await renderLoaded();
+
+    for (const action of [
+      'Preview',
+      'Download',
+      'Email',
+      'Mark paid',
+      'Edit',
+      'Delete',
+    ]) {
+      expect(
+        within(rowFor('INV-002')).getByRole('button', {
+          name: `${action} INV-002`,
+        })
+      ).toBeInTheDocument();
+    }
+  });
+
+  it('offers Mark unpaid, not Mark paid, on a paid invoice', async () => {
+    const user = await renderLoaded();
+    await user.selectOptions(screen.getByLabelText('Status'), 'paid');
+
+    const row = within(rowFor('INV-001'));
+    expect(
+      row.getByRole('button', { name: 'Mark unpaid INV-001' })
+    ).toBeInTheDocument();
+    expect(
+      row.queryByRole('button', { name: 'Mark paid INV-001' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('opens the payment dialog on Mark paid and saves nothing yet', async () => {
+    const user = await renderLoaded();
+
+    await user.click(screen.getByRole('button', { name: 'Mark paid INV-002' }));
+
+    expect(
+      screen.getByRole('dialog', { name: 'Mark INV-002 paid' })
+    ).toBeInTheDocument();
+    expect(coreApi.patch).not.toHaveBeenCalled();
+  });
+
+  it('shows the India form for an invoice in rupees and the foreign form for any other', async () => {
+    serve({ invoices: [inrInvoiceRow, invoiceRows[1]] });
+    const user = await renderLoaded();
+
+    await user.click(screen.getByRole('button', { name: 'Mark paid INV-003' }));
+    expect(screen.getByLabelText('TDS (%)')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Rate/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Mark paid INV-002' }));
+    expect(screen.getByLabelText('Rate (₹ per $1)')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/TDS/)).not.toBeInTheDocument();
+  });
+
+  it('saves how the invoice was paid and asks for the list again', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = await renderLoaded();
+    expect(gets('/invoices')).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Mark paid INV-002' }));
+    await user.type(screen.getByLabelText('Rate (₹ per $1)'), '83.45');
+    await user.type(screen.getByLabelText('Received amount (₹)'), '83000.50');
+    await user.click(screen.getByRole('button', { name: 'Mark paid' }));
+
+    await waitFor(() =>
+      expect(coreApi.patch).toHaveBeenCalledWith('/invoices/2', {
+        paidDate: '2026-11-20',
+        receivedPaise: 8_300_050,
+        receiptRate: 83.45,
+        transferFeePaise: 0,
+        inwardGstPaise: 0,
+      })
+    );
+    await waitFor(() => expect(gets('/invoices')).toHaveLength(2));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+  });
+
+  it('marks an invoice with no recorded details unpaid at once, by clearing its paid date', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = await renderLoaded();
+    await user.selectOptions(screen.getByLabelText('Status'), 'paid');
+
+    await user.click(
+      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
+    );
+
+    await waitFor(() =>
+      expect(coreApi.patch).toHaveBeenCalledWith('/invoices/1', {
+        paidDate: null,
+      })
+    );
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('asks before marking unpaid an invoice with recorded details, and Cancel changes nothing', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    serve({
+      invoices: invoices.map((invoice) =>
+        invoice.id === 1
+          ? {
+              ...invoice,
+              receivedPaise: 8_300_000,
+              receiptRate: 83.45,
+              transferFeePaise: 0,
+              inwardGstPaise: 0,
+            }
+          : invoice
+      ),
+    });
+    const user = await renderLoaded();
+    await user.selectOptions(screen.getByLabelText('Status'), 'paid');
+
+    await user.click(
+      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
+    );
+    expect(screen.getByText('Mark INV-001 unpaid?')).toBeInTheDocument();
+    expect(
+      screen.getByText('This clears the payment details recorded for it.')
+    ).toBeInTheDocument();
+    expect(coreApi.patch).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    );
+    expect(coreApi.patch).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
+    );
+    await user.click(screen.getByRole('button', { name: 'Mark unpaid' }));
+
+    await waitFor(() =>
+      expect(coreApi.patch).toHaveBeenCalledWith('/invoices/1', {
+        paidDate: null,
+      })
+    );
+    await waitFor(() => expect(gets('/invoices')).toHaveLength(2));
+  });
+
+  it('says so when marking unpaid fails', async () => {
+    vi.mocked(coreApi.patch).mockRejectedValue(new Error('down'));
+    const user = await renderLoaded();
+    await user.selectOptions(screen.getByLabelText('Status'), 'paid');
+
+    await user.click(
+      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That did not save. Try again.'
+    );
+  });
+
+  it('drops an old “did not save” message as soon as the next Mark paid is started', async () => {
+    vi.mocked(coreApi.patch)
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValue(saved);
+    const user = await renderLoaded();
+    await user.selectOptions(screen.getByLabelText('Status'), 'all');
+    await user.click(
+      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That did not save. Try again.'
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Mark paid INV-002' }));
+    await user.type(screen.getByLabelText('Rate (₹ per $1)'), '83.45');
+    await user.type(screen.getByLabelText('Received amount (₹)'), '83000.50');
+    await user.click(screen.getByRole('button', { name: 'Mark paid' }));
+
+    await waitFor(() => expect(coreApi.patch).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+    expect(
+      screen.queryByText('That did not save. Try again.')
+    ).not.toBeInTheDocument();
+  });
+
+  it('drops an old “did not save” message as soon as a confirmed Mark unpaid is started', async () => {
+    vi.mocked(coreApi.patch)
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValue(saved);
+    serve({
+      invoices: invoices.map((invoice) =>
+        invoice.id === 1
+          ? {
+              ...invoice,
+              receivedPaise: 8_300_000,
+              receiptRate: 83.45,
+              transferFeePaise: 0,
+              inwardGstPaise: 0,
+            }
+          : invoice
+      ),
+    });
+    const user = await renderLoaded();
+    await user.selectOptions(screen.getByLabelText('Status'), 'paid');
+    await user.click(
+      screen.getByRole('button', { name: 'Mark unpaid INV-005' })
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That did not save. Try again.'
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
+    );
+    await user.click(screen.getByRole('button', { name: 'Mark unpaid' }));
+
+    await waitFor(() => expect(coreApi.patch).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    );
+    expect(
+      screen.queryByText('That did not save. Try again.')
+    ).not.toBeInTheDocument();
+  });
+
+  it('previews the saved invoice in a dialog', async () => {
+    const user = await renderLoaded();
+
+    await user.click(screen.getByRole('button', { name: 'Preview INV-002' }));
+
+    expect(
+      screen.getByRole('dialog', { name: 'Preview INV-002' })
+    ).toBeInTheDocument();
+    expect(await screen.findByTitle('Invoice INV-002')).toHaveAttribute(
+      'src',
+      'blob:page-preview'
+    );
+    expect(coreApi.get).toHaveBeenCalledWith('/invoices/2/pdf', {
+      responseType: 'blob',
+    });
+  });
+
+  it('downloads the invoice as a file named for its number', async () => {
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      names.push(this.download);
+    });
+    const user = await renderLoaded();
+
+    await user.click(screen.getByRole('button', { name: 'Download INV-002' }));
+
+    await waitFor(() => expect(names).toEqual(['INV-002.pdf']));
+  });
+
+  it('says so when a download fails, and clears the message on the next action', async () => {
+    const user = await renderLoaded();
+    const original = vi.mocked(coreApi.get).getMockImplementation();
+    vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
+      if (path === '/invoices/2/pdf') throw failure(500);
+      return (original as (path: string) => Promise<unknown>)(path);
+    }) as never);
+
+    await user.click(screen.getByRole('button', { name: 'Download INV-002' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That did not download. Try again.'
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Email INV-002' }));
+    expect(
+      screen.queryByText('That did not download. Try again.')
+    ).not.toBeInTheDocument();
+  });
+
+  it('opens the email dialog on the draft, and says who the invoice was sent to', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = await renderLoaded();
+
+    await user.click(screen.getByRole('button', { name: 'Email INV-002' }));
+    expect(
+      screen.getByRole('dialog', { name: 'Email INV-002' })
+    ).toBeInTheDocument();
+    expect(await screen.findByLabelText('To')).toHaveValue(
+      'michael@example.com'
+    );
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+    expect(coreApi.post).toHaveBeenCalledWith(
+      '/invoices/2/send',
+      expect.objectContaining({ to: ['michael@example.com'] })
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Invoice INV-002 sent to michael@example.com.'
+    );
+  });
+
+  it('opens the invoice dialog on the invoice, set up for its own project’s billing', async () => {
+    const user = await renderLoaded();
+
+    // Website bills by the hour, Legacy portal by the unit.
+    await user.click(screen.getByRole('button', { name: 'Edit INV-002' }));
+    expect(
+      screen.getByRole('dialog', { name: 'Edit invoice' })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Number')).toHaveValue('INV-002');
+    expect(screen.getByLabelText('Line 1 hours')).toBeInTheDocument();
+  });
+
+  it('saves an edit to the invoice and asks for the list again', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = await renderLoaded();
+    await user.click(screen.getByRole('button', { name: 'Edit INV-002' }));
+
+    await user.clear(screen.getByLabelText('Number'));
+    await user.type(screen.getByLabelText('Number'), 'INV-002A');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(coreApi.patch).toHaveBeenCalledWith(
+        '/invoices/2',
+        expect.objectContaining({ number: 'INV-002A' })
+      )
+    );
+    await waitFor(() => expect(gets('/invoices')).toHaveLength(2));
+  });
+
+  it('deletes an invoice only after the confirmation', async () => {
+    vi.mocked(coreApi.delete).mockResolvedValue(saved);
+    const user = await renderLoaded();
+
+    await user.click(screen.getByRole('button', { name: 'Delete INV-002' }));
+    expect(screen.getByText('Delete invoice “INV-002”?')).toBeInTheDocument();
+    expect(coreApi.delete).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Delete invoice' }));
+
+    await waitFor(() =>
+      expect(coreApi.delete).toHaveBeenCalledWith('/invoices/2')
+    );
+    await waitFor(() => expect(gets('/invoices')).toHaveLength(2));
+  });
 });

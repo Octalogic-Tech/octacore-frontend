@@ -167,6 +167,14 @@ export const invoiceRowSchema = z.object({
   // The billing period the invoice covers; null on an invoice saved before periods existed.
   periodStart: z.iso.date().nullable(),
   periodEnd: z.iso.date().nullable(),
+  // How the invoice was paid, all null until it is (and again once it is marked unpaid, or if it was paid before this
+  // was recorded). Rupees as whole paise whatever the invoice's currency; `receiptRate` is rupees per 1 unit of the
+  // invoice's currency. `tdsPercent` belongs to an invoice in INR; the rate and the two fees to any other.
+  receivedPaise: z.number().int().nullable(),
+  tdsPercent: z.number().nullable(),
+  receiptRate: z.number().nullable(),
+  transferFeePaise: z.number().int().nullable(),
+  inwardGstPaise: z.number().int().nullable(),
   lineItems: z.array(lineItemRowSchema),
 });
 

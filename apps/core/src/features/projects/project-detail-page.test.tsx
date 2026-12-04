@@ -559,23 +559,36 @@ describe('ProjectDetailPage: when the project is not there', () => {
 });
 
 describe('ProjectDetailPage: invoices', () => {
-  it('marks an unpaid invoice paid with today’s local date, and refetches the totals', async () => {
+  it('opens the payment dialog on Mark paid, and saves how the invoice was paid with the totals refetched', async () => {
     vi.mocked(coreApi.patch).mockResolvedValue(saved);
     const user = userEvent.setup();
     renderAt(INVOICES_TAB);
     await user.click(
       await screen.findByRole('button', { name: 'Mark paid INV-002' })
     );
+    expect(
+      screen.getByRole('dialog', { name: 'Mark INV-002 paid' })
+    ).toBeInTheDocument();
+    expect(coreApi.patch).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('Rate (₹ per $1)'), '83.45');
+    await user.type(screen.getByLabelText('Received amount (₹)'), '83000.50');
+    await user.click(screen.getByRole('button', { name: 'Mark paid' }));
+
     await waitFor(() =>
       expect(coreApi.patch).toHaveBeenCalledWith('/invoices/2', {
         paidDate: '2026-11-20',
+        receivedPaise: 8_300_050,
+        receiptRate: 83.45,
+        transferFeePaise: 0,
+        inwardGstPaise: 0,
       })
     );
     await waitFor(() => expect(gets('/projects/1')).toHaveLength(2));
     expect(gets('/invoices')).toHaveLength(2);
   });
 
-  it('marks a paid invoice unpaid by clearing its paid date', async () => {
+  it('marks an invoice with no recorded details unpaid at once, by clearing its paid date', async () => {
     vi.mocked(coreApi.patch).mockResolvedValue(saved);
     const user = userEvent.setup();
     renderAt(INVOICES_TAB);
@@ -587,9 +600,41 @@ describe('ProjectDetailPage: invoices', () => {
         paidDate: null,
       })
     );
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
-  it('sends one request however often Mark paid is clicked while it is saving', async () => {
+  it('asks before marking unpaid an invoice with recorded details', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    serve({
+      invoices: invoicesEnvelope([
+        {
+          ...invoiceRows[0],
+          receivedPaise: 8_300_000,
+          receiptRate: 83.45,
+          transferFeePaise: 0,
+          inwardGstPaise: 0,
+        },
+        invoiceRows[1],
+      ]),
+    });
+    const user = userEvent.setup();
+    renderAt(INVOICES_TAB);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Mark unpaid INV-001' })
+    );
+    expect(screen.getByText('Mark INV-001 unpaid?')).toBeInTheDocument();
+    expect(coreApi.patch).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Mark unpaid' }));
+
+    await waitFor(() =>
+      expect(coreApi.patch).toHaveBeenCalledWith('/invoices/1', {
+        paidDate: null,
+      })
+    );
+  });
+
+  it('sends one request however often Mark unpaid is clicked while it is saving', async () => {
     let release: () => void = () => undefined;
     vi.mocked(coreApi.patch).mockReturnValue(
       new Promise((resolve) => {
@@ -599,25 +644,22 @@ describe('ProjectDetailPage: invoices', () => {
     const user = userEvent.setup();
     renderAt(INVOICES_TAB);
     const button = await screen.findByRole('button', {
-      name: 'Mark paid INV-002',
+      name: 'Mark unpaid INV-001',
     });
     await user.click(button);
     await waitFor(() => expect(button).toBeDisabled());
     await user.click(button);
-    expect(
-      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
-    ).toBeDisabled();
     release();
     await waitFor(() => expect(button).toBeEnabled());
     expect(coreApi.patch).toHaveBeenCalledTimes(1);
   });
 
-  it('says so when marking paid fails', async () => {
+  it('says so when marking unpaid fails', async () => {
     vi.mocked(coreApi.patch).mockRejectedValue(new Error('down'));
     const user = userEvent.setup();
     renderAt(INVOICES_TAB);
     await user.click(
-      await screen.findByRole('button', { name: 'Mark paid INV-002' })
+      await screen.findByRole('button', { name: 'Mark unpaid INV-001' })
     );
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'That did not save. Try again.'

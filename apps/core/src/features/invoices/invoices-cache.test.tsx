@@ -67,7 +67,11 @@ describe('the all-invoices list and the cache', () => {
 
     const markPaid = renderHook(() => useSetInvoicePaid(), { wrapper });
     await act(() =>
-      markPaid.result.current.mutateAsync({ id: 2, paidDate: '2026-11-20' })
+      markPaid.result.current.mutateAsync({
+        id: 2,
+        paidDate: '2026-11-20',
+        receivedPaise: 100,
+      })
     );
 
     await waitFor(() => expect(asked()).toBe(2));
