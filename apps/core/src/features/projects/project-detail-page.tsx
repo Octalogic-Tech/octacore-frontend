@@ -99,6 +99,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
   const [invoiceForm, setInvoiceForm] = useState<{
     open: boolean;
     invoice?: InvoiceRow;
+    duplicateOf?: InvoiceRow;
   }>({ open: false });
   const [deletingProject, setDeletingProject] = useState(false);
 
@@ -239,9 +240,15 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                             )}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-right">
-                            {actions.rowActions(invoice, (row) =>
-                              setInvoiceForm({ open: true, invoice: row })
-                            )}
+                            {actions.rowActions(invoice, {
+                              onEdit: (row) =>
+                                setInvoiceForm({ open: true, invoice: row }),
+                              onDuplicate: (row) =>
+                                setInvoiceForm({
+                                  open: true,
+                                  duplicateOf: row,
+                                }),
+                            })}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -275,6 +282,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
         }
         projectId={projectId}
         invoice={invoiceForm.invoice}
+        duplicateOf={invoiceForm.duplicateOf}
         fallbackFocusId="add-invoice"
       />
 

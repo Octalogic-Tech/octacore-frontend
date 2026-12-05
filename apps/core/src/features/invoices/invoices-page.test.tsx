@@ -4,6 +4,7 @@ import { AxiosError } from 'axios';
 import { coreApi } from '@/lib/core-api';
 import { downloadCsv } from '@/lib/csv';
 import {
+  draftEnvelope,
   emailDraftEnvelope,
   inrInvoiceRow,
   invoiceRows,
@@ -11,6 +12,7 @@ import {
   projectRows,
   projectsEnvelope,
 } from '@/test/fixtures/projects';
+import { chooseInvoiceAction } from '@/test/invoice-menu';
 import { renderWithProviders } from '@/test/utils';
 import { InvoicesPage } from './invoices-page';
 
@@ -86,6 +88,8 @@ function serve(
       return { data: invoicesEnvelope(opts.invoices ?? invoices) };
     if (path === '/projects')
       return { data: projectsEnvelope(opts.projects ?? projects) };
+    if (/^\/projects\/\d+\/invoice-draft$/.test(path))
+      return { data: draftEnvelope() };
     if (/^\/invoices\/\d+\/pdf$/.test(path))
       return { data: new Blob(['%PDF-1.4 test'], { type: 'application/pdf' }) };
     if (/^\/invoices\/\d+\/email-draft$/.test(path))
@@ -418,42 +422,108 @@ describe('InvoicesPage: row actions', () => {
     vi.mocked(URL.createObjectURL).mockReturnValue('blob:page-preview');
   });
 
-  it('offers the project invoice tab’s actions on every invoice', async () => {
-    await renderLoaded();
+  it('puts every invoice’s actions in one menu, in order, with Delete set apart', async () => {
+    const user = await renderLoaded();
 
-    for (const action of [
+    for (const action of ['Preview', 'Download', 'Email', 'Mark paid', 'Edit'])
+      expect(
+        within(rowFor('INV-002')).queryByRole('button', {
+          name: `${action} INV-002`,
+        })
+      ).not.toBeInTheDocument();
+
+    await user.click(
+      within(rowFor('INV-002')).getByRole('button', {
+        name: 'Actions for INV-002',
+      })
+    );
+    const menu = await screen.findByRole('menu', {
+      name: 'Actions for INV-002',
+    });
+
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent)
+    ).toEqual([
       'Preview',
       'Download',
       'Email',
       'Mark paid',
       'Edit',
+      'Duplicate',
       'Delete',
-    ]) {
-      expect(
-        within(rowFor('INV-002')).getByRole('button', {
-          name: `${action} INV-002`,
-        })
-      ).toBeInTheDocument();
-    }
+    ]);
+    const items = within(menu).getAllByRole('menuitem');
+    const separator = within(menu).getByRole('separator');
+    expect(
+      items[5].compareDocumentPosition(separator) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      separator.compareDocumentPosition(items[6]) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it('offers Mark unpaid, not Mark paid, on a paid invoice', async () => {
     const user = await renderLoaded();
     await user.selectOptions(screen.getByLabelText('Status'), 'paid');
 
-    const row = within(rowFor('INV-001'));
+    await user.click(
+      within(rowFor('INV-001')).getByRole('button', {
+        name: 'Actions for INV-001',
+      })
+    );
+
     expect(
-      row.getByRole('button', { name: 'Mark unpaid INV-001' })
+      await screen.findByRole('menuitem', { name: 'Mark unpaid' })
     ).toBeInTheDocument();
     expect(
-      row.queryByRole('button', { name: 'Mark paid INV-001' })
+      screen.queryByRole('menuitem', { name: 'Mark paid' })
     ).not.toBeInTheDocument();
   });
 
-  it('opens the payment dialog on Mark paid and saves nothing yet', async () => {
+  it('duplicates an invoice: opens Duplicate invoice on its project, prefilled', async () => {
+    const user = await renderLoaded();
+    // INV-001 is paid, so the default Active filter hides it.
+    await user.selectOptions(screen.getByLabelText('Status'), 'all');
+
+    await chooseInvoiceAction('INV-001', 'Duplicate');
+
+    // The page has a Project filter of its own, so look inside the dialog.
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Duplicate invoice' })
+    );
+    expect(dialog.getByLabelText('Project')).toHaveValue('1');
+    expect(dialog.getByLabelText('Description')).toHaveValue(
+      'October retainer'
+    );
+  });
+
+  it('leaves the page clickable and focus on the row’s Actions button after a dialog opened from the menu closes', async () => {
     const user = await renderLoaded();
 
-    await user.click(screen.getByRole('button', { name: 'Mark paid INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Edit');
+    expect(
+      await screen.findByRole('dialog', { name: 'Edit invoice' })
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+
+    expect(document.body.style.pointerEvents).not.toBe('none');
+    const trigger = screen.getByRole('button', { name: 'Actions for INV-002' });
+    expect(trigger).toHaveFocus();
+    await user.click(trigger);
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
+  });
+
+  it('opens the payment dialog on Mark paid and saves nothing yet', async () => {
+    await renderLoaded();
+
+    await chooseInvoiceAction('INV-002', 'Mark paid');
 
     expect(
       screen.getByRole('dialog', { name: 'Mark INV-002 paid' })
@@ -465,7 +535,7 @@ describe('InvoicesPage: row actions', () => {
     serve({ invoices: [inrInvoiceRow, invoiceRows[1]] });
     const user = await renderLoaded();
 
-    await user.click(screen.getByRole('button', { name: 'Mark paid INV-003' }));
+    await chooseInvoiceAction('INV-003', 'Mark paid');
     expect(screen.getByLabelText('TDS (%)')).toBeInTheDocument();
     expect(screen.queryByLabelText(/Rate/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -473,7 +543,7 @@ describe('InvoicesPage: row actions', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     );
 
-    await user.click(screen.getByRole('button', { name: 'Mark paid INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Mark paid');
     expect(screen.getByLabelText('Rate (₹ per $1)')).toBeInTheDocument();
     expect(screen.queryByLabelText(/TDS/)).not.toBeInTheDocument();
   });
@@ -483,7 +553,7 @@ describe('InvoicesPage: row actions', () => {
     const user = await renderLoaded();
     expect(gets('/invoices')).toHaveLength(1);
 
-    await user.click(screen.getByRole('button', { name: 'Mark paid INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Mark paid');
     await user.type(screen.getByLabelText('Rate (₹ per $1)'), '83.45');
     await user.type(screen.getByLabelText('Received amount (₹)'), '83000.50');
     await user.click(screen.getByRole('button', { name: 'Mark paid' }));
@@ -508,9 +578,7 @@ describe('InvoicesPage: row actions', () => {
     const user = await renderLoaded();
     await user.selectOptions(screen.getByLabelText('Status'), 'paid');
 
-    await user.click(
-      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
-    );
+    await chooseInvoiceAction('INV-001', 'Mark unpaid');
 
     await waitFor(() =>
       expect(coreApi.patch).toHaveBeenCalledWith('/invoices/1', {
@@ -538,9 +606,7 @@ describe('InvoicesPage: row actions', () => {
     const user = await renderLoaded();
     await user.selectOptions(screen.getByLabelText('Status'), 'paid');
 
-    await user.click(
-      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
-    );
+    await chooseInvoiceAction('INV-001', 'Mark unpaid');
     expect(screen.getByText('Mark INV-001 unpaid?')).toBeInTheDocument();
     expect(
       screen.getByText('This clears the payment details recorded for it.')
@@ -553,9 +619,7 @@ describe('InvoicesPage: row actions', () => {
     );
     expect(coreApi.patch).not.toHaveBeenCalled();
 
-    await user.click(
-      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
-    );
+    await chooseInvoiceAction('INV-001', 'Mark unpaid');
     await user.click(screen.getByRole('button', { name: 'Mark unpaid' }));
 
     await waitFor(() =>
@@ -571,9 +635,7 @@ describe('InvoicesPage: row actions', () => {
     const user = await renderLoaded();
     await user.selectOptions(screen.getByLabelText('Status'), 'paid');
 
-    await user.click(
-      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
-    );
+    await chooseInvoiceAction('INV-001', 'Mark unpaid');
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'That did not save. Try again.'
@@ -586,14 +648,12 @@ describe('InvoicesPage: row actions', () => {
       .mockResolvedValue(saved);
     const user = await renderLoaded();
     await user.selectOptions(screen.getByLabelText('Status'), 'all');
-    await user.click(
-      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
-    );
+    await chooseInvoiceAction('INV-001', 'Mark unpaid');
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'That did not save. Try again.'
     );
 
-    await user.click(screen.getByRole('button', { name: 'Mark paid INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Mark paid');
     await user.type(screen.getByLabelText('Rate (₹ per $1)'), '83.45');
     await user.type(screen.getByLabelText('Received amount (₹)'), '83000.50');
     await user.click(screen.getByRole('button', { name: 'Mark paid' }));
@@ -626,16 +686,12 @@ describe('InvoicesPage: row actions', () => {
     });
     const user = await renderLoaded();
     await user.selectOptions(screen.getByLabelText('Status'), 'paid');
-    await user.click(
-      screen.getByRole('button', { name: 'Mark unpaid INV-005' })
-    );
+    await chooseInvoiceAction('INV-005', 'Mark unpaid');
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'That did not save. Try again.'
     );
 
-    await user.click(
-      screen.getByRole('button', { name: 'Mark unpaid INV-001' })
-    );
+    await chooseInvoiceAction('INV-001', 'Mark unpaid');
     await user.click(screen.getByRole('button', { name: 'Mark unpaid' }));
 
     await waitFor(() => expect(coreApi.patch).toHaveBeenCalledTimes(2));
@@ -648,9 +704,9 @@ describe('InvoicesPage: row actions', () => {
   });
 
   it('previews the saved invoice in a dialog', async () => {
-    const user = await renderLoaded();
+    await renderLoaded();
 
-    await user.click(screen.getByRole('button', { name: 'Preview INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Preview');
 
     expect(
       screen.getByRole('dialog', { name: 'Preview INV-002' })
@@ -671,27 +727,27 @@ describe('InvoicesPage: row actions', () => {
     ) {
       names.push(this.download);
     });
-    const user = await renderLoaded();
+    await renderLoaded();
 
-    await user.click(screen.getByRole('button', { name: 'Download INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Download');
 
     await waitFor(() => expect(names).toEqual(['INV-002.pdf']));
   });
 
   it('says so when a download fails, and clears the message on the next action', async () => {
-    const user = await renderLoaded();
+    await renderLoaded();
     const original = vi.mocked(coreApi.get).getMockImplementation();
     vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
       if (path === '/invoices/2/pdf') throw failure(500);
       return (original as (path: string) => Promise<unknown>)(path);
     }) as never);
 
-    await user.click(screen.getByRole('button', { name: 'Download INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Download');
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'That did not download. Try again.'
     );
 
-    await user.click(screen.getByRole('button', { name: 'Email INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Email');
     expect(
       screen.queryByText('That did not download. Try again.')
     ).not.toBeInTheDocument();
@@ -701,7 +757,7 @@ describe('InvoicesPage: row actions', () => {
     vi.mocked(coreApi.post).mockResolvedValue(saved);
     const user = await renderLoaded();
 
-    await user.click(screen.getByRole('button', { name: 'Email INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Email');
     expect(
       screen.getByRole('dialog', { name: 'Email INV-002' })
     ).toBeInTheDocument();
@@ -723,10 +779,10 @@ describe('InvoicesPage: row actions', () => {
   });
 
   it('opens the invoice dialog on the invoice, set up for its own project’s billing', async () => {
-    const user = await renderLoaded();
+    await renderLoaded();
 
     // Website bills by the hour, Legacy portal by the unit.
-    await user.click(screen.getByRole('button', { name: 'Edit INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Edit');
     expect(
       screen.getByRole('dialog', { name: 'Edit invoice' })
     ).toBeInTheDocument();
@@ -737,7 +793,7 @@ describe('InvoicesPage: row actions', () => {
   it('saves an edit to the invoice and asks for the list again', async () => {
     vi.mocked(coreApi.patch).mockResolvedValue(saved);
     const user = await renderLoaded();
-    await user.click(screen.getByRole('button', { name: 'Edit INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Edit');
 
     await user.clear(screen.getByLabelText('Number'));
     await user.type(screen.getByLabelText('Number'), 'INV-002A');
@@ -756,7 +812,7 @@ describe('InvoicesPage: row actions', () => {
     vi.mocked(coreApi.delete).mockResolvedValue(saved);
     const user = await renderLoaded();
 
-    await user.click(screen.getByRole('button', { name: 'Delete INV-002' }));
+    await chooseInvoiceAction('INV-002', 'Delete');
     expect(screen.getByText('Delete invoice “INV-002”?')).toBeInTheDocument();
     expect(coreApi.delete).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Delete invoice' }));

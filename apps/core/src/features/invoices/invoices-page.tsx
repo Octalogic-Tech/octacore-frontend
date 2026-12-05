@@ -75,10 +75,12 @@ export function InvoicesPage() {
   const projects = useProjects();
   const [filters, setFilters] = useState<InvoiceFilters>(defaultFilters);
   const actions = useInvoiceActions(FALLBACK_FOCUS_ID);
-  // Closing only clears `open`, so the form keeps its invoice (and project) while it fades out.
-  const [editing, setEditing] = useState<{
+  // Closing only clears `open`, so the form keeps its invoice (and project) while it fades out. `invoice` is the one
+  // being edited, `duplicateOf` the one a new invoice is being copied from.
+  const [invoiceForm, setInvoiceForm] = useState<{
     open: boolean;
     invoice?: InvoiceListRow;
+    duplicateOf?: InvoiceListRow;
   }>({ open: false });
   // Read each render, so an invoice turns overdue at midnight without a reload.
   const today = localToday();
@@ -282,9 +284,14 @@ export function InvoicesPage() {
                         <StatusBadge invoice={invoice} today={today} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-right">
-                        {actions.rowActions(invoice, () =>
-                          setEditing({ open: true, invoice })
-                        )}
+                        {actions.rowActions(invoice, {
+                          onEdit: () => setInvoiceForm({ open: true, invoice }),
+                          onDuplicate: () =>
+                            setInvoiceForm({
+                              open: true,
+                              duplicateOf: invoice,
+                            }),
+                        })}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -305,13 +312,14 @@ export function InvoicesPage() {
 
       {actions.dialogs}
 
-      {editing.invoice ? (
+      {invoiceForm.invoice || invoiceForm.duplicateOf ? (
         <InvoiceFormDialog
-          open={editing.open}
+          open={invoiceForm.open}
           onOpenChange={(open) =>
-            setEditing((current) => ({ ...current, open }))
+            setInvoiceForm((current) => ({ ...current, open }))
           }
-          invoice={editing.invoice}
+          invoice={invoiceForm.invoice}
+          duplicateOf={invoiceForm.duplicateOf}
           fallbackFocusId={FALLBACK_FOCUS_ID}
         />
       ) : null}
