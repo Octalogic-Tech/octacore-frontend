@@ -135,6 +135,8 @@ const calls = (path: string) =>
 
 interface DialogProps {
   invoice?: InvoiceRow;
+  /** Adding from this invoice: the form opens prefilled with a copy of it. */
+  duplicateOf?: InvoiceRow;
   /** What every project in the list bills by: a retainer unless said. */
   billingType?: 'retainer' | 'fixed_cost' | null;
   /** The key every project in the list has: none unless said. */
@@ -165,13 +167,14 @@ const servedProjects = ({
 /** Opens the dialog with the project list already in the cache, as it is on a page that has loaded it. */
 function openDialog(props: DialogProps = {}) {
   served = servedProjects(props);
-  const { invoice, startOn = 1 } = props;
+  const { invoice, duplicateOf, startOn = 1 } = props;
   return renderWithProviders(
     <InvoiceFormDialog
       open
       onOpenChange={onOpenChange}
       projectId={startOn ?? undefined}
       invoice={invoice}
+      duplicateOf={duplicateOf}
     />,
     {
       prime: (client) =>
@@ -2442,5 +2445,210 @@ describe('InvoiceFormDialog: changing the project', () => {
     );
     expect(screen.getByLabelText('Line 2 rate')).toHaveValue('6618.75');
     expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('18');
+  });
+});
+
+describe('InvoiceFormDialog: duplicating an invoice', () => {
+  // Legacy portal (3) and Billing portal (5) bill in dollars, Website (1) in rupees; each answers its own draft.
+  const dollarProject = projectRows[2];
+  const otherDollarProject = {
+    ...projectRows[2],
+    id: 5,
+    name: 'Billing portal',
+    discountPercent: 5,
+  };
+  const DRAFTS = {
+    1: draftEnvelope(draftInrBody),
+    3: draftEnvelope(draftBody),
+    5: draftEnvelope({
+      ...draftBody,
+      taxRate: 5,
+      lineItems: [
+        {
+          description: 'Cara Lee — QA',
+          headcount: 1,
+          quantity: 160,
+          rateCents: 9000,
+        },
+      ],
+    }),
+  };
+  const PROJECTS = [dollarProject, otherDollarProject, projectRows[0]];
+  const errorOf = (id: string) => document.getElementById(`${id}-error`);
+  const choose = (name: string) =>
+    userEvent.selectOptions(screen.getByLabelText('Project'), name);
+
+  /** A dollar invoice on Legacy portal: paid with details, 10% off, 18% tax, a billing period, two lines. */
+  const [source] = invoiceRowsSchema.parse([
+    {
+      ...invoiceRows[0],
+      projectId: 3,
+      discountPercent: 10,
+      taxRate: 18,
+      receivedPaise: 8_300_050,
+      tdsPercent: null,
+      receiptRate: 83.456789,
+      transferFeePaise: 25_000,
+      inwardGstPaise: 4_500,
+    },
+  ]);
+  /** A rupee invoice on the same project, which now bills in dollars. */
+  const [rupeeSource] = invoiceRowsSchema.parse([
+    { ...inrInvoiceRow, projectId: 3, discountPercent: 12 },
+  ]);
+
+  const open = async (props: DialogProps = {}) => {
+    serve({ drafts: DRAFTS });
+    openDialog({ projects: PROJECTS, duplicateOf: source, ...props });
+    await screen.findByLabelText('Project');
+  };
+
+  it('opens as Duplicate invoice, on the source’s project, with its description, lines, discount and tax rate', async () => {
+    await open();
+
+    expect(
+      screen.getByRole('dialog', { name: 'Duplicate invoice' })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Project')).toBeEnabled();
+    expect(screen.getByLabelText('Project')).toHaveValue('3');
+    expect(screen.getByLabelText('Description')).toHaveValue(
+      'October retainer'
+    );
+    expect(screen.getByLabelText('Discount (%)')).toHaveValue('10');
+    expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('18');
+    expect(await screen.findByDisplayValue('Asha Rao — Mobile')).toBeVisible();
+    expect(screen.getByLabelText('Line 1 rate')).toHaveValue('150.00');
+    expect(screen.getByLabelText('Line 2 description')).toHaveValue(
+      'Ben Cho — Web'
+    );
+    expect(screen.getByLabelText('Line 2 rate')).toHaveValue('75.00');
+  });
+
+  it('does not copy the number, the period, the paid state or the payment details', async () => {
+    await open();
+    await screen.findByDisplayValue('Asha Rao — Mobile');
+
+    expect(screen.getByLabelText('Number')).toHaveValue('');
+    expect(screen.getByLabelText('Billing period start')).toHaveValue('');
+    expect(screen.getByLabelText('Billing period end')).toHaveValue('');
+    expect(
+      screen.getByRole('checkbox', { name: 'Mark as paid' })
+    ).not.toBeChecked();
+    expect(screen.queryByLabelText('Date paid')).not.toBeInTheDocument();
+  });
+
+  it('starts the issue date at today and the due date three months on, and moves the due date with the issue date', async () => {
+    await open();
+
+    expect(screen.getByLabelText('Issue date')).toHaveValue('2026-11-20');
+    expect(screen.getByLabelText('Due date')).toHaveValue('2027-02-20');
+
+    await pickDate('Issue date', '2026-12-01');
+
+    expect(screen.getByLabelText('Due date')).toHaveValue('2027-03-01');
+  });
+
+  it('leaves the number optional, with the next one offered, on a project with a key', async () => {
+    await open({ projects: PROJECTS.map((row) => ({ ...row, key: 'WEB' })) });
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Number')).toHaveAttribute(
+        'placeholder',
+        'Next: OCTA/26-27/WEB/008'
+      )
+    );
+  });
+
+  it('asks for a number on a project with no key', async () => {
+    const user = userEvent.setup();
+    await open();
+    await screen.findByDisplayValue('Asha Rao — Mobile');
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(errorOf('invoice-number')).toHaveTextContent('Number is required')
+    );
+    expect(coreApi.post).not.toHaveBeenCalled();
+  });
+
+  it('saves a new invoice with POST, never PATCH, carrying the copy and no paid state', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    await open({ projects: PROJECTS.map((row) => ({ ...row, key: 'WEB' })) });
+    await screen.findByDisplayValue('Asha Rao — Mobile');
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.patch).not.toHaveBeenCalled();
+    expect(coreApi.post).toHaveBeenCalledWith('/invoices', {
+      projectId: 3,
+      number: null,
+      description: 'October retainer',
+      issueDate: '2026-11-20',
+      dueDate: '2027-02-20',
+      paidDate: null,
+      periodStart: null,
+      periodEnd: null,
+      discountPercent: 10,
+      taxRate: 18,
+      ...noPayment,
+      lineItems: [
+        {
+          description: 'Asha Rao — Mobile',
+          headcount: 1,
+          quantity: 160,
+          rateCents: 15000,
+        },
+        {
+          description: 'Ben Cho — Web',
+          headcount: 1,
+          quantity: 160,
+          rateCents: 7500,
+        },
+      ],
+    });
+  });
+
+  it('counts the copied values as typed when its project is changed: same currency keeps them, another replaces the lines and tax rate', async () => {
+    await open();
+    await screen.findByDisplayValue('Asha Rao — Mobile');
+
+    await choose('Billing portal');
+
+    expect(await screen.findByLabelText('Line 1 rate')).toHaveValue('150.00');
+    expect(screen.getByLabelText('Line 1 description')).toHaveValue(
+      'Asha Rao — Mobile'
+    );
+    expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('18');
+    expect(screen.getByLabelText('Discount (%)')).toHaveValue('10');
+
+    await choose('Website');
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Line 1 rate')).toHaveValue('13237.50')
+    );
+    expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('18');
+    expect(screen.getByLabelText('Description')).toHaveValue(
+      'October retainer'
+    );
+  });
+
+  it('starts from the project’s draft, not the copy, when the source is in another currency than the project now bills in', async () => {
+    await open({ duplicateOf: rupeeSource });
+
+    // The lines appear a render before the draft's are put in them.
+    await waitFor(() =>
+      expect(screen.getByLabelText('Line 1 rate')).toHaveValue('150.00')
+    );
+    expect(screen.getByLabelText('Line 1 description')).toHaveValue(
+      'Asha Rao — Mobile'
+    );
+    expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('0');
+    expect(screen.getByLabelText('Description')).toHaveValue(
+      'Mobile app build'
+    );
+    expect(screen.getByLabelText('Discount (%)')).toHaveValue('12');
   });
 });

@@ -17,6 +17,8 @@ interface InvoiceFormDialogProps {
   projectId?: number;
   /** Present when editing, absent when adding. A snapshot taken when the dialog was opened. */
   invoice?: InvoiceRow;
+  /** Adding from this invoice: the form opens prefilled with a copy of it, on its project. */
+  duplicateOf?: InvoiceRow;
   /** Where focus goes on close if the element that opened the dialog is gone (the empty state it came from). */
   fallbackFocusId?: string;
 }
@@ -30,6 +32,7 @@ export function InvoiceFormDialog({
   onOpenChange,
   projectId,
   invoice,
+  duplicateOf,
   fallbackFocusId,
 }: InvoiceFormDialogProps) {
   const [busy, setBusy] = useState(false);
@@ -42,7 +45,13 @@ export function InvoiceFormDialog({
       }}
     >
       <DialogContent fallbackFocusId={fallbackFocusId} className="max-w-6xl">
-        <DialogTitle>{invoice ? 'Edit invoice' : 'New invoice'}</DialogTitle>
+        <DialogTitle>
+          {invoice
+            ? 'Edit invoice'
+            : duplicateOf
+            ? 'Duplicate invoice'
+            : 'New invoice'}
+        </DialogTitle>
         <DialogDescription>
           An invoice sent to the client, made of lines. Tick Mark as paid once
           it has been paid.
@@ -51,6 +60,7 @@ export function InvoiceFormDialog({
         <InvoiceEditor
           projectId={projectId}
           invoice={invoice}
+          duplicateOf={duplicateOf}
           onBusyChange={setBusy}
           onClose={() => onOpenChange(false)}
         />
@@ -62,6 +72,7 @@ export function InvoiceFormDialog({
 interface InvoiceEditorProps {
   projectId?: number;
   invoice?: InvoiceRow;
+  duplicateOf?: InvoiceRow;
   onBusyChange: (busy: boolean) => void;
   onClose: () => void;
 }
@@ -70,6 +81,7 @@ interface InvoiceEditorProps {
 function InvoiceEditor({
   projectId,
   invoice,
+  duplicateOf,
   onBusyChange,
   onClose,
 }: InvoiceEditorProps) {
@@ -80,6 +92,7 @@ function InvoiceEditor({
         projects={projects.data}
         projectId={projectId}
         invoice={invoice}
+        duplicateOf={duplicateOf}
         onBusyChange={onBusyChange}
         onClose={onClose}
       />

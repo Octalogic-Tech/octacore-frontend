@@ -8,7 +8,7 @@ import { Select } from '@/components/ui/select';
 import { PRIMARY_CURRENCY, taxRateProblem } from '@/features/countries/schema';
 import { formatMoney } from '@/features/expenses/money';
 import { statusOf } from '@/lib/core-api';
-import { addMonths, endOfMonth } from '@/lib/format';
+import { addMonths, endOfMonth, localToday } from '@/lib/format';
 import { formatUsd, toAmountText } from '@/lib/money';
 import { useInvoiceDraft, useNextInvoiceNumber, useSaveInvoice } from './api';
 import { NO_RATE_SENTENCE, billingTermsText, rateText } from './billing';
@@ -17,6 +17,7 @@ import { emptyPaymentDetails, isIndiaInvoice } from './invoice-payment';
 import {
   blankLine,
   draftToLines,
+  duplicateToFormValues,
   lineAmount,
   invoiceTotals,
   linesAreUntouched,
@@ -53,6 +54,28 @@ const INPUT_MODES = {
   rate: 'decimal',
 } as const;
 
+/**
+ * What the form opens with. A saved invoice opens on itself. A duplicate opens on a copy of its source, except that the
+ * copy's rates are in the source's currency: when the project now bills in another, the lines and the tax rate start as
+ * for any new invoice and come from the project's draft. A new invoice starts from its project's discount.
+ */
+function openingValues(
+  invoice: InvoiceRow | undefined,
+  duplicateOf: InvoiceRow | undefined,
+  project: ProjectRow | undefined
+): InvoiceFormValues {
+  if (invoice) return toInvoiceFormValues(invoice);
+  if (!duplicateOf)
+    return toInvoiceFormValues(undefined, project?.discountPercent);
+  const copy = duplicateToFormValues(duplicateOf, localToday());
+  const sameCurrency =
+    project === undefined ||
+    project.billing.currencyCode === duplicateOf.currencyCode;
+  return sameCurrency
+    ? copy
+    : { ...copy, lines: [{ ...blankLine }], taxRate: '' };
+}
+
 interface InvoiceFormProps {
   /** Every project: what the picker lists, and where the chosen one's billing type, key, discount and currency come from. */
   projects: ProjectRow[];
@@ -60,6 +83,8 @@ interface InvoiceFormProps {
   projectId?: number;
   /** Present when editing, absent when adding. A snapshot taken when the dialog was opened. */
   invoice?: InvoiceRow;
+  /** Adding from this invoice: its project, description, lines, discount and tax rate are copied into a new one. */
+  duplicateOf?: InvoiceRow;
   onBusyChange: (busy: boolean) => void;
   onClose: () => void;
 }
@@ -72,11 +97,12 @@ export function InvoiceForm({
   projects,
   projectId,
   invoice,
+  duplicateOf,
   onBusyChange,
   onClose,
 }: InvoiceFormProps) {
   const adding = invoice === undefined;
-  const startId = invoice?.projectId ?? projectId;
+  const startId = invoice?.projectId ?? duplicateOf?.projectId ?? projectId;
   const startValue = startId === undefined ? '' : String(startId);
   // The project the invoice is for, as the picker holds it ('' is none yet). An invoice never moves, so while editing
   // it stays as it was.
@@ -114,12 +140,13 @@ export function InvoiceForm({
     adding && projectNumber !== null
   );
   const [failure, setFailure] = useState<Failure>(null);
+  const [opening] = useState(() => ({
+    ...openingValues(invoice, duplicateOf, project),
+    projectId: startValue,
+  }));
   const form = useForm<InvoiceFormValues>({
     resolver,
-    defaultValues: {
-      ...toInvoiceFormValues(invoice, project?.discountPercent),
-      projectId: startValue,
-    },
+    defaultValues: opening,
   });
   const {
     register,
@@ -149,13 +176,16 @@ export function InvoiceForm({
   const appliedProject = useRef<number | null>(null);
   const seededLines = useRef<LineFormValues[] | null>(null);
   const seededTax = useRef<string | null>(null);
-  const seededDiscount = useRef(String(project?.discountPercent ?? 0));
+  // A duplicate's discount is the copy's, which counts as typed: it does not follow the project.
+  const seededDiscount = useRef(
+    duplicateOf ? '' : String(project?.discountPercent ?? 0)
+  );
   // Set when a project in another currency is chosen: its draft's lines and tax rate then replace what is there,
   // typed or not, since typed amounts would be in the old currency.
   const reseed = useRef(false);
   // The last value this form filled in by itself. A date is only ever replaced while it is empty or still exactly
   // this: a date the person typed, or one already saved on an invoice, is never touched.
-  const autoDue = useRef('');
+  const autoDue = useRef(duplicateOf ? opening.dueDate : '');
   const autoEnd = useRef('');
   const issueField = register('issueDate');
   const startField = register('periodStart');
