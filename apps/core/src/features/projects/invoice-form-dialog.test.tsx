@@ -28,6 +28,11 @@ vi.mock('@/lib/core-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/core-api')>()),
   coreApi: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
+// A fixed "today", so ticking Mark as paid can be checked against an exact date.
+vi.mock('@/lib/format', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/format')>()),
+  localToday: () => '2026-11-20',
+}));
 
 const [paid, unpaid] = invoiceRowsSchema.parse(invoiceRows);
 // ₹2,00,000.00 in one line, 18% tax, issued at 88.25 per dollar: the Mobile app invoice from the fixtures.
@@ -202,7 +207,7 @@ describe('InvoiceFormDialog: size', () => {
 const INR_DRAFT = draftEnvelope(draftInrBody);
 
 describe('InvoiceFormDialog: the header', () => {
-  it('is four lines: the project; number and description; the dates and billing period; discount, tax rate and paid date', async () => {
+  it('is four lines: the project; number and description; the dates and billing period; discount and tax rate', async () => {
     openDialog();
     await screen.findByRole('group', { name: 'Line 1' });
 
@@ -217,7 +222,6 @@ describe('InvoiceFormDialog: the header', () => {
     ])
       expect(row('Issue date')).toBe(row(label));
     expect(row('Discount (%)')).toBe(row('Tax rate (%)'));
-    expect(row('Discount (%)')).toBe(row('Paid date'));
     expect(
       new Set([
         row('Project'),
@@ -242,7 +246,6 @@ describe('InvoiceFormDialog: the header', () => {
       'Billing period end',
       'Discount (%)',
       'Tax rate (%)',
-      'Paid date',
     ].map((label) => screen.getByLabelText(label));
     order.slice(1).forEach((input, i) => {
       expect(
@@ -1075,13 +1078,16 @@ describe('InvoiceFormDialog: editing', () => {
       screen.getByRole('dialog', { name: 'Edit invoice' })
     ).toBeInTheDocument();
     expect(screen.getByLabelText('Number')).toHaveValue('INV-001');
-    expect(screen.getByLabelText('Paid date')).toHaveValue('2026-10-12');
+    expect(
+      screen.getByRole('checkbox', { name: 'Mark as paid' })
+    ).toBeChecked();
+    expect(screen.getByLabelText('Date paid')).toHaveValue('2026-10-12');
     expect(screen.getByLabelText('Line 1 description')).toHaveValue(
       'Asha Rao — Mobile'
     );
     expect(screen.getByLabelText('Line 2 rate')).toHaveValue('75.00');
     expect(screen.getByText('Total $36,000.00')).toBeInTheDocument();
-    await user.clear(screen.getByLabelText('Paid date'));
+    await user.click(screen.getByRole('checkbox', { name: 'Mark as paid' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(coreApi.post).not.toHaveBeenCalled();
@@ -1769,7 +1775,7 @@ describe('InvoiceFormDialog: billed in dollars', () => {
 });
 
 describe('InvoiceFormDialog: the tax rate field', () => {
-  it('sits with the discount, after it and before the paid date, on the last line', async () => {
+  it('sits with the discount, after it, on the last line of the header', async () => {
     openDialog();
     await screen.findByRole('group', { name: 'Line 1' });
 
@@ -1777,9 +1783,8 @@ describe('InvoiceFormDialog: the tax rate field', () => {
       screen.getByLabelText(label).closest('[data-slot="field"]')
         ?.parentElement;
     expect(row('Tax rate (%)')).toBe(row('Discount (%)'));
-    expect(row('Tax rate (%)')).toBe(row('Paid date'));
     expect(row('Tax rate (%)')).not.toBe(row('Due date'));
-    const order = ['Discount (%)', 'Tax rate (%)', 'Paid date'].map((label) =>
+    const order = ['Discount (%)', 'Tax rate (%)'].map((label) =>
       screen.getByLabelText(label)
     );
     order.slice(1).forEach((input, i) => {
@@ -1968,6 +1973,285 @@ describe('InvoiceFormDialog: editing an invoice in rupees', () => {
     expect(screen.getByText('Total $36,000.00')).toBeInTheDocument();
     expect(
       screen.queryByText(/in US dollars, before tax/)
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('InvoiceFormDialog: Mark as paid', () => {
+  // Legacy portal bills in dollars, Website in rupees (see the fixtures).
+  const DOLLARS = 3;
+  const RUPEES = 1;
+  const box = () => screen.getByRole('checkbox', { name: 'Mark as paid' });
+  const errorOf = (id: string) => document.getElementById(`${id}-error`);
+
+  /** What the service holds for an invoice paid in dollars, ₹83,000.50 reaching the bank. */
+  const [recorded] = invoiceRowsSchema.parse([
+    {
+      ...invoiceRows[0],
+      receivedPaise: 8_300_050,
+      tdsPercent: null,
+      receiptRate: 83.456789,
+      transferFeePaise: 25_000,
+      inwardGstPaise: 4_500,
+    },
+  ]);
+  /** An invoice in rupees, paid with 10% TDS: ₹2,12,400.00 reached the bank. */
+  const [recordedInr] = invoiceRowsSchema.parse([
+    {
+      ...inrInvoiceRow,
+      paidDate: '2026-10-20',
+      receivedPaise: 21_240_000,
+      tdsPercent: 10,
+    },
+  ]);
+
+  it('shows no payment field until the box is ticked, and no Paid date in the header', async () => {
+    openDialog({ startOn: DOLLARS });
+    await screen.findByRole('group', { name: 'Line 1' });
+
+    expect(box()).not.toBeChecked();
+    expect(screen.queryByLabelText('Paid date')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Date paid')).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText('Received amount (₹)')
+    ).not.toBeInTheDocument();
+  });
+
+  it('comes last: after the lines and the total', async () => {
+    openDialog({ startOn: DOLLARS });
+    const total = await screen.findByText('Total $36,000.00');
+
+    expect(
+      total.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('fills Date paid with today when ticked', async () => {
+    const user = userEvent.setup();
+    openDialog({ startOn: DOLLARS });
+    await screen.findByRole('group', { name: 'Line 1' });
+
+    await user.click(box());
+
+    expect(screen.getByLabelText('Date paid')).toHaveValue('2026-11-20');
+  });
+
+  it('asks a dollar invoice for the rate, the amount, the fees and the GST, in rupees', async () => {
+    const user = userEvent.setup();
+    openDialog({ startOn: DOLLARS });
+    await screen.findByRole('group', { name: 'Line 1' });
+
+    await user.click(box());
+
+    for (const label of [
+      'Date paid',
+      'Rate (₹ per $1)',
+      'Received amount (₹)',
+      'Transfer fees (₹)',
+      'INW GST (₹)',
+    ])
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    expect(screen.queryByLabelText('TDS (%)')).not.toBeInTheDocument();
+  });
+
+  it('asks a rupee invoice for the TDS and the amount, and nothing foreign', async () => {
+    const user = userEvent.setup();
+    openDialog({ startOn: RUPEES });
+    await screen.findByRole('group', { name: 'Line 1' });
+
+    await user.click(box());
+
+    for (const label of ['Date paid', 'TDS (%)', 'Received amount (₹)'])
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Rate/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText('Transfer fees (₹)')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('INW GST (₹)')).not.toBeInTheDocument();
+  });
+
+  it('saves a ticked invoice with only the date as the paid date and five nulls', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog({ startOn: DOLLARS });
+    await screen.findByRole('group', { name: 'Line 1' });
+    await user.type(screen.getByLabelText('Number'), 'INV-9');
+    await user.type(screen.getByLabelText('Issue date'), '2026-10-01');
+    await user.click(box());
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.post).toHaveBeenCalledWith(
+      '/invoices',
+      expect.objectContaining({
+        projectId: DOLLARS,
+        paidDate: '2026-11-20',
+        ...noPayment,
+      })
+    );
+  });
+
+  it('saves a rupee record with its TDS and the paise, and a blank TDS as 0', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog({ startOn: RUPEES });
+    await screen.findByRole('group', { name: 'Line 1' });
+    await user.type(screen.getByLabelText('Number'), 'INV-9');
+    await user.type(screen.getByLabelText('Issue date'), '2026-10-01');
+    await user.click(box());
+    await user.type(screen.getByLabelText('Received amount (₹)'), '212400.00');
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.post).toHaveBeenCalledWith(
+      '/invoices',
+      expect.objectContaining({
+        paidDate: '2026-11-20',
+        ...noPayment,
+        receivedPaise: 21_240_000,
+        tdsPercent: 0,
+      })
+    );
+  });
+
+  it('says a received amount with no rate is not enough on a dollar invoice, and posts nothing', async () => {
+    const user = userEvent.setup();
+    openDialog({ startOn: DOLLARS });
+    await screen.findByRole('group', { name: 'Line 1' });
+    await user.type(screen.getByLabelText('Number'), 'INV-9');
+    await user.type(screen.getByLabelText('Issue date'), '2026-10-01');
+    await user.click(box());
+    await user.type(screen.getByLabelText('Received amount (₹)'), '830.00');
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(errorOf('invoice-paid-rate')).toHaveTextContent(
+        'Enter the rate the payment was converted at'
+      )
+    );
+    expect(coreApi.post).not.toHaveBeenCalled();
+  });
+
+  it('opens a paid invoice with recorded details ticked and filled in', async () => {
+    openDialog({ invoice: recorded });
+
+    expect(box()).toBeChecked();
+    expect(screen.getByLabelText('Date paid')).toHaveValue('2026-10-12');
+    expect(screen.getByLabelText('Received amount (₹)')).toHaveValue(
+      '83000.50'
+    );
+    expect(screen.getByLabelText('Rate (₹ per $1)')).toHaveValue('83.456789');
+    expect(screen.getByLabelText('Transfer fees (₹)')).toHaveValue('250.00');
+    expect(screen.getByLabelText('INW GST (₹)')).toHaveValue('45.00');
+  });
+
+  it('opens a rupee invoice with a recorded TDS on the rupee fields', async () => {
+    openDialog({ invoice: recordedInr });
+
+    expect(box()).toBeChecked();
+    expect(screen.getByLabelText('TDS (%)')).toHaveValue('10');
+    expect(screen.getByLabelText('Received amount (₹)')).toHaveValue(
+      '212400.00'
+    );
+    expect(screen.queryByLabelText(/^Rate/)).not.toBeInTheDocument();
+  });
+
+  it('opens a paid invoice with nothing recorded ticked, with blank details', async () => {
+    openDialog({ invoice: paid });
+
+    expect(box()).toBeChecked();
+    expect(screen.getByLabelText('Date paid')).toHaveValue('2026-10-12');
+    expect(screen.getByLabelText('Received amount (₹)')).toHaveValue('');
+  });
+
+  it('opens an unpaid invoice unticked', async () => {
+    openDialog({ invoice: unpaid });
+
+    expect(box()).not.toBeChecked();
+    expect(screen.queryByLabelText('Date paid')).not.toBeInTheDocument();
+  });
+
+  it('saves recorded details back unchanged when only something else was edited', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog({ invoice: recorded });
+    await user.clear(screen.getByLabelText('Description'));
+    await user.type(screen.getByLabelText('Description'), 'Edited');
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.patch).toHaveBeenCalledWith(
+      '/invoices/1',
+      expect.objectContaining({
+        description: 'Edited',
+        paidDate: '2026-10-12',
+        receivedPaise: 8_300_050,
+        tdsPercent: null,
+        receiptRate: 83.456789,
+        transferFeePaise: 25_000,
+        inwardGstPaise: 4_500,
+      })
+    );
+  });
+
+  it('saves a rupee record back with its TDS and no foreign fields', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog({ invoice: recordedInr });
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.patch).toHaveBeenCalledWith(
+      '/invoices/3',
+      expect.objectContaining({
+        paidDate: '2026-10-20',
+        ...noPayment,
+        receivedPaise: 21_240_000,
+        tdsPercent: 10,
+      })
+    );
+  });
+
+  it('clears the paid date and every detail when the box is unticked on a paid invoice and saved', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog({ invoice: recorded });
+
+    await user.click(box());
+    expect(screen.queryByLabelText('Date paid')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.patch).toHaveBeenCalledWith(
+      '/invoices/1',
+      expect.objectContaining({ paidDate: null, ...noPayment })
+    );
+  });
+
+  it('is disabled, with a hint, until a project is chosen, and enabled once one is', async () => {
+    const user = userEvent.setup();
+    openDialog({ projects: projectRows, startOn: null });
+    await screen.findByLabelText('Project');
+
+    expect(box()).toBeDisabled();
+    expect(
+      screen.getByText(
+        'Choose a project first: its currency decides the payment fields.'
+      )
+    ).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Project'), 'Website');
+
+    expect(box()).toBeEnabled();
+    expect(
+      screen.queryByText(
+        'Choose a project first: its currency decides the payment fields.'
+      )
     ).not.toBeInTheDocument();
   });
 });

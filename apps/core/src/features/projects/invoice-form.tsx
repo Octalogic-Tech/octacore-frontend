@@ -12,6 +12,7 @@ import { addMonths, endOfMonth } from '@/lib/format';
 import { formatUsd, toAmountText } from '@/lib/money';
 import { useInvoiceDraft, useNextInvoiceNumber, useSaveInvoice } from './api';
 import { NO_RATE_SENTENCE, billingTermsText, rateText } from './billing';
+import { InvoicePaidSection } from './invoice-paid-section';
 import { isIndiaInvoice } from './invoice-payment';
 import {
   blankLine,
@@ -28,10 +29,12 @@ import {
 
 type Failure = 'failed' | 'changed-elsewhere' | null;
 
+const PAID_NEEDS_PROJECT =
+  'Choose a project first: its currency decides the payment fields.';
+
 const NONE = '—';
 const COLUMNS = 'sm:grid-cols-[1fr_4.5rem_6rem_7rem_6rem_5.5rem]';
 const ROW_OF_TWO = 'grid gap-6 sm:grid-cols-2 md:grid-cols-3';
-const ROW_OF_THREE = 'grid gap-6 md:grid-cols-3';
 const ROW_OF_FOUR = 'grid gap-6 sm:grid-cols-2 md:grid-cols-4';
 const LINE_FIELDS = ['description', 'headcount', 'quantity', 'rate'] as const;
 // The rate takes units and hundredths of the invoice's currency (dollars and cents, rupees and paise); Qty and hours are
@@ -104,6 +107,13 @@ export function InvoiceForm({
     adding && projectNumber !== null
   );
   const [failure, setFailure] = useState<Failure>(null);
+  const form = useForm<InvoiceFormValues>({
+    resolver,
+    defaultValues: {
+      ...toInvoiceFormValues(invoice, project?.discountPercent),
+      projectId: startValue,
+    },
+  });
   const {
     register,
     control,
@@ -112,17 +122,7 @@ export function InvoiceForm({
     getValues,
     setValue,
     formState: { errors, isSubmitting },
-  } = useForm<InvoiceFormValues>({
-    resolver,
-    // Until the paid section lands the form has no payment fields, so `paid` stays false here (nothing about payment
-    // is validated) and is read from the Paid date when saving. An invoice's recorded details ride along untouched in
-    // the form values.
-    defaultValues: {
-      ...toInvoiceFormValues(invoice, project?.discountPercent),
-      projectId: startValue,
-      paid: false,
-    },
-  });
+  } = form;
   const { fields, append, remove, replace } = useFieldArray({
     control,
     name: 'lines',
@@ -201,10 +201,9 @@ export function InvoiceForm({
     if (unbillable) return;
     setFailure(null);
     try {
-      // The paid date field stands in for the "Mark as paid" box until the box exists: a date means paid.
       await save.mutateAsync({
         id: invoice?.id,
-        body: toInvoiceBody({ ...values, paid: values.paidDate !== '' }, india),
+        body: toInvoiceBody(values, india),
       });
     } catch (error) {
       // Saving again would repeat a call that cannot succeed: a 409 on add (the project is gone) or a 404 on edit
@@ -355,7 +354,7 @@ export function InvoiceForm({
         </Field>
       </div>
 
-      <div className={ROW_OF_THREE}>
+      <div className={ROW_OF_TWO}>
         <Field
           label="Discount (%)"
           htmlFor="invoice-discount"
@@ -382,18 +381,6 @@ export function InvoiceForm({
             {...register('taxRate')}
             inputMode="decimal"
             autoComplete="off"
-          />
-        </Field>
-        <Field
-          label="Paid date"
-          htmlFor="invoice-paid-date"
-          error={errors.paidDate?.message}
-          hint="Leave empty if the client has not paid."
-        >
-          <Input
-            {...fieldA11y('invoice-paid-date', errors.paidDate?.message)}
-            {...register('paidDate')}
-            type="date"
           />
         </Field>
       </div>
@@ -572,6 +559,17 @@ export function InvoiceForm({
           </p>
         ) : null}
       </div>
+
+      <InvoicePaidSection
+        form={form}
+        india={india}
+        symbol={
+          invoice?.currencySymbol ?? project?.billing.currencySymbol ?? ''
+        }
+        disabledHint={
+          adding && project === undefined ? PAID_NEEDS_PROJECT : undefined
+        }
+      />
 
       {adding && terms?.exchangeRate === null ? (
         <p role="alert" className="text-small font-semibold text-foreground">

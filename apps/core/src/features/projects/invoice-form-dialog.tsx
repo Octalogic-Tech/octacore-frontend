@@ -44,8 +44,8 @@ export function InvoiceFormDialog({
       <DialogContent fallbackFocusId={fallbackFocusId} className="max-w-6xl">
         <DialogTitle>{invoice ? 'Edit invoice' : 'New invoice'}</DialogTitle>
         <DialogDescription>
-          An invoice sent to the client, made of lines. Fill in the paid date
-          once it has been paid.
+          An invoice sent to the client, made of lines. Tick Mark as paid once
+          it has been paid.
         </DialogDescription>
         {/* Mounted only while the dialog is open, so every opening starts from a fresh form and a fresh draft. */}
         <InvoiceEditor
