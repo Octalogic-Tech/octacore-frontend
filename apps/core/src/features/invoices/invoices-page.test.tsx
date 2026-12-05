@@ -9,6 +9,7 @@ import {
   inrInvoiceRow,
   invoiceRows,
   invoicesEnvelope,
+  nextNumberEnvelope,
   projectRows,
   projectsEnvelope,
 } from '@/test/fixtures/projects';
@@ -90,6 +91,8 @@ function serve(
       return { data: projectsEnvelope(opts.projects ?? projects) };
     if (/^\/projects\/\d+\/invoice-draft$/.test(path))
       return { data: draftEnvelope() };
+    if (/^\/projects\/\d+\/next-invoice-number$/.test(path))
+      return { data: nextNumberEnvelope() };
     if (/^\/invoices\/\d+\/pdf$/.test(path))
       return { data: new Blob(['%PDF-1.4 test'], { type: 'application/pdf' }) };
     if (/^\/invoices\/\d+\/email-draft$/.test(path))
@@ -148,14 +151,14 @@ describe('InvoicesPage: reading', () => {
     expect(asked.every((call) => call.length === 1)).toBe(true);
   });
 
-  it('is headed Invoices and has no add button: invoices are added from a project', async () => {
+  it('is headed Invoices and has an Add invoice button beside the heading', async () => {
     await renderLoaded();
     expect(
       screen.getByRole('heading', { level: 1, name: 'Invoices' })
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole('button', { name: /add/i })
-    ).not.toBeInTheDocument();
+      screen.getByRole('button', { name: 'Add invoice' })
+    ).toBeInTheDocument();
   });
 
   it('lists the unpaid invoices, overdue ones included, newest issued first, by default', async () => {
@@ -821,5 +824,87 @@ describe('InvoicesPage: row actions', () => {
       expect(coreApi.delete).toHaveBeenCalledWith('/invoices/2')
     );
     await waitFor(() => expect(gets('/invoices')).toHaveLength(2));
+  });
+});
+
+describe('InvoicesPage: adding an invoice', () => {
+  const addDialog = async (user: Awaited<ReturnType<typeof renderLoaded>>) => {
+    await user.click(screen.getByRole('button', { name: 'Add invoice' }));
+    return within(await screen.findByRole('dialog', { name: 'New invoice' }));
+  };
+
+  it('opens New invoice with no project chosen', async () => {
+    const user = await renderLoaded();
+
+    const dialog = await addDialog(user);
+
+    expect(await dialog.findByLabelText('Project')).toHaveDisplayValue(
+      'Choose a project'
+    );
+    expect(dialog.getByLabelText('Project')).toBeEnabled();
+  });
+
+  it('says to choose a project, and posts nothing, when saved without one', async () => {
+    const user = await renderLoaded();
+    const dialog = await addDialog(user);
+    await dialog.findByLabelText('Project');
+
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(
+        document.getElementById('invoice-project-error')
+      ).toHaveTextContent('Choose a project')
+    );
+    expect(coreApi.post).not.toHaveBeenCalled();
+  });
+
+  it('posts the invoice under the project chosen, closes, and asks for the list again', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = await renderLoaded();
+    const dialog = await addDialog(user);
+    await user.selectOptions(
+      await dialog.findByLabelText('Project'),
+      'Billing'
+    );
+    await waitFor(() =>
+      expect(dialog.getByLabelText('Line 1 description')).toHaveValue(
+        'Asha Rao — Mobile'
+      )
+    );
+    await user.type(dialog.getByLabelText('Number'), 'INV-9');
+    await user.type(dialog.getByLabelText('Issue date'), '2026-12-01');
+    const listed = gets('/invoices').length;
+
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(coreApi.post).toHaveBeenCalledWith(
+        '/invoices',
+        expect.objectContaining({ projectId: 4, number: 'INV-9' })
+      )
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+    await waitFor(() =>
+      expect(gets('/invoices').length).toBeGreaterThan(listed)
+    );
+  });
+
+  it('starts from nothing again after an invoice was edited', async () => {
+    const user = await renderLoaded();
+    await chooseInvoiceAction('INV-002', 'Edit');
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+
+    const dialog = await addDialog(user);
+
+    expect(await dialog.findByLabelText('Number')).toHaveValue('');
+    expect(dialog.getByLabelText('Project')).toHaveDisplayValue(
+      'Choose a project'
+    );
   });
 });

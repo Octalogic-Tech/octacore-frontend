@@ -120,7 +120,11 @@ export function InvoicesPage() {
 
   return (
     <>
-      <PageHeader title="Invoices" />
+      <PageHeader title="Invoices">
+        <Button id="add-invoice" onClick={() => setInvoiceForm({ open: true })}>
+          Add invoice
+        </Button>
+      </PageHeader>
 
       <div className="mb-4 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-5">
         <Field label="Status" htmlFor="invoices-status">
@@ -312,17 +316,16 @@ export function InvoicesPage() {
 
       {actions.dialogs}
 
-      {invoiceForm.invoice || invoiceForm.duplicateOf ? (
-        <InvoiceFormDialog
-          open={invoiceForm.open}
-          onOpenChange={(open) =>
-            setInvoiceForm((current) => ({ ...current, open }))
-          }
-          invoice={invoiceForm.invoice}
-          duplicateOf={invoiceForm.duplicateOf}
-          fallbackFocusId={FALLBACK_FOCUS_ID}
-        />
-      ) : null}
+      {/* Adding has no invoice and no project: the form opens empty and the person picks the project. */}
+      <InvoiceFormDialog
+        open={invoiceForm.open}
+        onOpenChange={(open) =>
+          setInvoiceForm((current) => ({ ...current, open }))
+        }
+        invoice={invoiceForm.invoice}
+        duplicateOf={invoiceForm.duplicateOf}
+        fallbackFocusId={FALLBACK_FOCUS_ID}
+      />
     </>
   );
 }
