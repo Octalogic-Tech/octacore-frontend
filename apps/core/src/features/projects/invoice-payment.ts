@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { rateProblem } from '@/features/countries/schema';
-import { amountProblem, parseAmount } from '@/lib/money';
+import { formatRate } from '@/features/expenses/money';
+import { amountProblem, parseAmount, toAmountText } from '@/lib/money';
 import type { InvoiceRow } from './schema';
 
 type PaymentDetails = Pick<
@@ -48,25 +49,30 @@ export function invoiceBreakdown(
 
 // ---- The payment form. Numbers are text until submit, so a comma or a stray letter can be told what is wrong.
 
-export interface PaymentFormValues {
-  paidDate: string;
+/** How the money arrived, as typed: shared by Mark paid and by the invoice form's "Mark as paid" section. */
+export interface PaymentDetailValues {
+  receivedAmount: string;
   tdsPercent: string;
   receiptRate: string;
-  receivedAmount: string;
   transferFee: string;
   inwardGst: string;
 }
 
+export const emptyPaymentDetails: PaymentDetailValues = {
+  receivedAmount: '',
+  tdsPercent: '',
+  receiptRate: '',
+  transferFee: '',
+  inwardGst: '',
+};
+
+export interface PaymentFormValues extends PaymentDetailValues {
+  paidDate: string;
+}
+
 /** Only the date starts filled in: what reached the bank is typed, never worked out. */
 export function emptyPaymentForm(today: string): PaymentFormValues {
-  return {
-    paidDate: today,
-    tdsPercent: '',
-    receiptRate: '',
-    receivedAmount: '',
-    transferFee: '',
-    inwardGst: '',
-  };
+  return { paidDate: today, ...emptyPaymentDetails };
 }
 
 // 0 to 100 with up to two decimals, as typed: "10", "7.5".
@@ -151,5 +157,122 @@ export function toPaymentBody(
     receiptRate: Number(values.receiptRate.trim()),
     transferFeePaise: amountOrZero(values.transferFee),
     inwardGstPaise: amountOrZero(values.inwardGst),
+  };
+}
+
+// ---- The same details inside the invoice form. There, all of them blank is allowed (a payment whose details are not
+// known, as the service allows), so the rules are the service's: given any, the received amount is required, and on a
+// foreign invoice the rate too.
+
+export const NEEDS_RECEIVED = 'Enter the received amount';
+export const NEEDS_RATE = 'Enter the rate the payment was converted at';
+
+export type PaymentDetailProblems = Partial<
+  Record<keyof PaymentDetailValues, string>
+>;
+
+/** The fields an invoice in this currency shows: rupee invoices take TDS, any other the rate and the two fees. */
+function shownFields(india: boolean): (keyof PaymentDetailValues)[] {
+  return india
+    ? ['receivedAmount', 'tdsPercent']
+    : ['receivedAmount', 'receiptRate', 'transferFee', 'inwardGst'];
+}
+
+/** Whether anything is typed in a field this currency shows. The fields of the other currency never count. */
+function anyGiven(values: PaymentDetailValues, india: boolean): boolean {
+  return shownFields(india).some((field) => values[field].trim() !== '');
+}
+
+/**
+ * What is wrong with the typed details, by field, or an empty object. The fields of the other currency are not
+ * looked at: the form does not show them.
+ */
+export function paymentDetailProblems(
+  values: PaymentDetailValues,
+  india: boolean
+): PaymentDetailProblems {
+  if (!anyGiven(values, india)) return {};
+  const problems: PaymentDetailProblems = {};
+  const set = (field: keyof PaymentDetailValues, problem: string | null) => {
+    if (problem !== null) problems[field] = problem;
+  };
+  set(
+    'receivedAmount',
+    values.receivedAmount.trim() === ''
+      ? NEEDS_RECEIVED
+      : amountProblem(values.receivedAmount, { allowZero: true })
+  );
+  if (india) {
+    set('tdsPercent', tdsProblem(values.tdsPercent));
+  } else {
+    set(
+      'receiptRate',
+      values.receiptRate.trim() === ''
+        ? NEEDS_RATE
+        : rateProblem(values.receiptRate)
+    );
+    set('transferFee', optionalAmountProblem(values.transferFee));
+    set('inwardGst', optionalAmountProblem(values.inwardGst));
+  }
+  return problems;
+}
+
+/** The five details as the service takes them: null for what does not apply or was not recorded. */
+export interface PaymentDetailsBody {
+  receivedPaise: number | null;
+  tdsPercent: number | null;
+  receiptRate: number | null;
+  transferFeePaise: number | null;
+  inwardGstPaise: number | null;
+}
+
+/**
+ * Typed details as the body. Nothing given is five nulls; otherwise a blank TDS, fee or GST is 0, as Mark paid sends
+ * it, and the fields of the other currency stay null. Call it once `paymentDetailProblems` has said nothing is wrong.
+ */
+export function toPaymentDetailsBody(
+  values: PaymentDetailValues,
+  india: boolean
+): PaymentDetailsBody {
+  const none: PaymentDetailsBody = {
+    receivedPaise: null,
+    tdsPercent: null,
+    receiptRate: null,
+    transferFeePaise: null,
+    inwardGstPaise: null,
+  };
+  if (!anyGiven(values, india)) return none;
+  const receivedPaise = parseAmount(values.receivedAmount);
+  const amountOrZero = (text: string) =>
+    text.trim() === '' ? 0 : parseAmount(text);
+  if (india)
+    return {
+      ...none,
+      receivedPaise,
+      tdsPercent:
+        values.tdsPercent.trim() === '' ? 0 : Number(values.tdsPercent),
+    };
+  return {
+    ...none,
+    receivedPaise,
+    receiptRate: Number(values.receiptRate.trim()),
+    transferFeePaise: amountOrZero(values.transferFee),
+    inwardGstPaise: amountOrZero(values.inwardGst),
+  };
+}
+
+/** What an invoice has recorded, as the text the form's fields hold. Nothing recorded is blank fields. */
+export function paymentDetailValuesOf(
+  invoice: PaymentDetails
+): PaymentDetailValues {
+  const amount = (paise: number | null) =>
+    paise === null ? '' : toAmountText(paise);
+  return {
+    receivedAmount: amount(invoice.receivedPaise),
+    tdsPercent: invoice.tdsPercent === null ? '' : String(invoice.tdsPercent),
+    receiptRate:
+      invoice.receiptRate === null ? '' : formatRate(invoice.receiptRate),
+    transferFee: amount(invoice.transferFeePaise),
+    inwardGst: amount(invoice.inwardGstPaise),
   };
 }
