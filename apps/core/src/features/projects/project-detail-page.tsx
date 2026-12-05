@@ -275,9 +275,6 @@ function ProjectDetail({ projectId }: { projectId: number }) {
         }
         projectId={projectId}
         invoice={invoiceForm.invoice}
-        billingType={data?.billingType}
-        projectKey={data?.key || undefined}
-        projectDiscountPercent={data?.discountPercent}
         fallbackFocusId="add-invoice"
       />
 

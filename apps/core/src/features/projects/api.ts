@@ -17,7 +17,7 @@ import {
 
 // The list and a project's own page sit under one prefix, so a change refetches both.
 export const PROJECTS = ['projects'] as const;
-const PROJECT_LIST = [...PROJECTS, 'list'] as const;
+export const PROJECT_LIST = [...PROJECTS, 'list'] as const;
 const INVOICES = ['invoices'] as const;
 const RESOURCES = ['project-resources'] as const;
 const DRAFT = ['invoice-draft'] as const;

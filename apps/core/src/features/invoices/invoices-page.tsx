@@ -99,10 +99,6 @@ export function InvoicesPage() {
     [projectList, filters.clientId]
   );
   const inverted = isRangeInverted(filters);
-  // The form is set up from the invoice's own project: its billing type decides whether lines are hours or units.
-  const editingProject = projectList.find(
-    (project) => project.id === editing.invoice?.projectId
-  );
 
   function update(patch: Partial<InvoiceFilters>) {
     setFilters((current) => ({ ...current, ...patch }));
@@ -315,11 +311,7 @@ export function InvoicesPage() {
           onOpenChange={(open) =>
             setEditing((current) => ({ ...current, open }))
           }
-          projectId={editing.invoice.projectId}
           invoice={editing.invoice}
-          billingType={editingProject?.billingType}
-          projectKey={editingProject?.key || undefined}
-          projectDiscountPercent={editingProject?.discountPercent}
           fallbackFocusId={FALLBACK_FOCUS_ID}
         />
       ) : null}

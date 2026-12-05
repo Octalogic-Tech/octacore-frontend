@@ -28,6 +28,7 @@ import {
   peopleEnvelope,
   projectEnvelope,
   projectRows,
+  projectsEnvelope,
   resourcesEnvelope,
 } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
@@ -70,6 +71,16 @@ const serve = (
   vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
     if (path === '/projects/1')
       return { data: opts.project ?? projectEnvelope() };
+    // The invoice form reads the whole list: this project, as served above, then the others.
+    if (path === '/projects')
+      return {
+        data: projectsEnvelope([
+          opts.project
+            ? (opts.project as { data: unknown }).data
+            : projectRows[0],
+          ...projectRows.slice(1),
+        ]),
+      };
     if (path === '/invoices')
       return { data: opts.invoices ?? invoicesEnvelope() };
     if (path === '/project-resources')
@@ -676,8 +687,11 @@ describe('ProjectDetailPage: invoices', () => {
       screen.getByRole('dialog', { name: 'New invoice' })
     ).toBeInTheDocument();
     expect(screen.getByLabelText('Number')).toHaveValue('');
-    expect(await screen.findByLabelText('Line 1 description')).toHaveValue(
-      'Asha Rao — Mobile'
+    // The lines appear a render before the draft's are put in them.
+    await waitFor(() =>
+      expect(screen.getByLabelText('Line 1 description')).toHaveValue(
+        'Asha Rao — Mobile'
+      )
     );
   });
 

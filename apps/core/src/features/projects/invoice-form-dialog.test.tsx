@@ -11,10 +11,18 @@ import {
   invoiceRows,
   nextNumberEnvelope,
   noPayment,
+  projectRows,
+  projectsEnvelope,
 } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
+import { PROJECT_LIST } from './api';
+import { NO_RATE_SENTENCE } from './billing';
 import { InvoiceFormDialog } from './invoice-form-dialog';
-import { invoiceRowsSchema, type InvoiceRow } from './schema';
+import {
+  invoiceRowsSchema,
+  projectRowsSchema,
+  type InvoiceRow,
+} from './schema';
 
 vi.mock('@/lib/core-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/core-api')>()),
@@ -62,6 +70,9 @@ const CHANGED_ELSEWHERE =
 
 const DRAFT_PATH = '/projects/1/invoice-draft';
 const NEXT_PATH = '/projects/1/next-invoice-number';
+// Every project answers alike: the picker tests move between projects.
+const DRAFT_ROUTE = /^\/projects\/\d+\/invoice-draft$/;
+const NEXT_ROUTE = /^\/projects\/\d+\/next-invoice-number$/;
 
 /** The owner's sample: 3 Fullstack Developers and 1 Project Lead for 160 hours each. */
 const SAMPLE_DRAFT = draftEnvelope({
@@ -88,13 +99,17 @@ interface Served {
   next?: (issueDate: string) => string | null;
 }
 
+/** The projects the service answers GET /projects with, and the cache starts with: see `servedProjects`. */
+let served: unknown[] = projectRows;
+
 const serve = ({ draft, next }: Served = {}) =>
   vi.mocked(coreApi.get).mockImplementation((async (
     path: string,
     config?: { params?: { issueDate?: string } }
   ) => {
-    if (path === DRAFT_PATH) return { data: draft ?? draftEnvelope() };
-    if (path === NEXT_PATH) {
+    if (path === '/projects') return { data: projectsEnvelope(served) };
+    if (DRAFT_ROUTE.test(path)) return { data: draft ?? draftEnvelope() };
+    if (NEXT_ROUTE.test(path)) {
       const issueDate = config?.params?.issueDate ?? '';
       return {
         data: nextNumberEnvelope(next ? next(issueDate) : 'OCTA/26-27/WEB/008'),
@@ -110,20 +125,48 @@ const calls = (path: string) =>
 
 interface DialogProps {
   invoice?: InvoiceRow;
+  /** What every project in the list bills by: a retainer unless said. */
   billingType?: 'retainer' | 'fixed_cost' | null;
+  /** The key every project in the list has: none unless said. */
   projectKey?: string;
+  /** The discount every project in the list has: none unless said. */
   projectDiscountPercent?: number;
+  /** The projects served in place of the fixtures dressed with the three options above. */
+  projects?: unknown[];
+  /** The project to start on when adding: project 1 unless said, and none for null. */
+  startOn?: number | null;
 }
 
+/** The fixture projects, all billing by one type and sharing one key and discount, as the old props described. */
+const servedProjects = ({
+  billingType = 'retainer',
+  projectKey,
+  projectDiscountPercent,
+  projects,
+}: DialogProps = {}) =>
+  projects ??
+  projectRows.map((row) => ({
+    ...row,
+    billingType,
+    key: projectKey ?? '',
+    discountPercent: projectDiscountPercent ?? 0,
+  }));
+
+/** Opens the dialog with the project list already in the cache, as it is on a page that has loaded it. */
 function openDialog(props: DialogProps = {}) {
+  served = servedProjects(props);
+  const { invoice, startOn = 1 } = props;
   return renderWithProviders(
     <InvoiceFormDialog
       open
       onOpenChange={onOpenChange}
-      projectId={1}
-      billingType="retainer"
-      {...props}
-    />
+      projectId={startOn ?? undefined}
+      invoice={invoice}
+    />,
+    {
+      prime: (client) =>
+        client.setQueryData(PROJECT_LIST, projectRowsSchema.parse(served)),
+    }
   );
 }
 
@@ -137,6 +180,7 @@ async function pickDate(label: string, value: string) {
 }
 
 beforeEach(() => {
+  served = servedProjects();
   serve();
 });
 
@@ -158,7 +202,7 @@ describe('InvoiceFormDialog: size', () => {
 const INR_DRAFT = draftEnvelope(draftInrBody);
 
 describe('InvoiceFormDialog: the header', () => {
-  it('is three lines: number and description; issue date and billing period; due and paid dates', async () => {
+  it('is four lines: the project; number and description; the dates and billing period; discount, tax rate and paid date', async () => {
     openDialog();
     await screen.findByRole('group', { name: 'Line 1' });
 
@@ -166,25 +210,38 @@ describe('InvoiceFormDialog: the header', () => {
       screen.getByLabelText(label).closest('[data-slot="field"]')
         ?.parentElement;
     expect(row('Number')).toBe(row('Description'));
-    expect(row('Issue date')).toBe(row('Billing period start'));
-    expect(row('Issue date')).toBe(row('Billing period end'));
-    expect(row('Due date')).toBe(row('Paid date'));
+    for (const label of [
+      'Due date',
+      'Billing period start',
+      'Billing period end',
+    ])
+      expect(row('Issue date')).toBe(row(label));
+    expect(row('Discount (%)')).toBe(row('Tax rate (%)'));
+    expect(row('Discount (%)')).toBe(row('Paid date'));
     expect(
-      new Set([row('Number'), row('Issue date'), row('Due date')]).size
-    ).toBe(3);
+      new Set([
+        row('Project'),
+        row('Number'),
+        row('Issue date'),
+        row('Discount (%)'),
+      ]).size
+    ).toBe(4);
   });
 
-  it('reads, and tabs, in that order', async () => {
+  it('reads, and tabs, in that order, the lines after it', async () => {
     openDialog();
     await screen.findByRole('group', { name: 'Line 1' });
 
     const order = [
+      'Project',
       'Number',
       'Description',
       'Issue date',
+      'Due date',
       'Billing period start',
       'Billing period end',
-      'Due date',
+      'Discount (%)',
+      'Tax rate (%)',
       'Paid date',
     ].map((label) => screen.getByLabelText(label));
     order.slice(1).forEach((input, i) => {
@@ -193,6 +250,151 @@ describe('InvoiceFormDialog: the header', () => {
           Node.DOCUMENT_POSITION_FOLLOWING
       ).toBeTruthy();
     });
+    expect(
+      order[order.length - 1].compareDocumentPosition(
+        screen.getByRole('heading', { name: 'Lines' })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+});
+
+describe('InvoiceFormDialog: the project picker', () => {
+  const picker = () => screen.findByLabelText('Project');
+  const errorOf = (id: string) => document.getElementById(`${id}-error`);
+
+  it('starts on the project the form was opened from and lists every project by name', async () => {
+    openDialog({ projects: projectRows });
+
+    const select = await picker();
+
+    expect(select).toBeEnabled();
+    expect(select).toHaveValue('1');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.textContent)
+    ).toEqual(['Choose a project', 'Legacy portal', 'Mobile app', 'Website']);
+  });
+
+  it('shows the invoice’s own project, disabled, when editing', async () => {
+    openDialog({ projects: projectRows, invoice: paid });
+
+    const select = await picker();
+
+    expect(select).toBeDisabled();
+    expect(select).toHaveDisplayValue('Website');
+    expect(
+      within(select).queryByRole('option', { name: 'Choose a project' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('names a project that is no longer in the list as unknown, when editing', async () => {
+    openDialog({ projects: [projectRows[1]], invoice: paid });
+
+    expect(await picker()).toHaveDisplayValue('Unknown project');
+  });
+
+  it('starts empty from the Invoices page, and Save says to choose a project and posts nothing', async () => {
+    const user = userEvent.setup();
+    openDialog({ projects: projectRows, startOn: null });
+    const select = await picker();
+    expect(select).toHaveDisplayValue('Choose a project');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(errorOf('invoice-project')).toHaveTextContent('Choose a project')
+    );
+    expect(coreApi.post).not.toHaveBeenCalled();
+  });
+
+  it('bills hours on a retainer project and units on any other, following the choice', async () => {
+    const user = userEvent.setup();
+    openDialog({ projects: projectRows, startOn: null });
+
+    await user.selectOptions(await picker(), 'Website');
+    expect(await screen.findByText('Hours')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Project'), 'Mobile app');
+    expect(await screen.findByText('Units')).toBeInTheDocument();
+    expect(screen.queryByText('Hours')).not.toBeInTheDocument();
+  });
+
+  it('asks for a number only when the chosen project has no key, following the choice', async () => {
+    const user = userEvent.setup();
+    openDialog({ projects: projectRows, startOn: null });
+
+    await user.selectOptions(await picker(), 'Mobile app');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(errorOf('invoice-number')).toHaveTextContent('Number is required')
+    );
+
+    await user.selectOptions(screen.getByLabelText('Project'), 'Website');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(errorOf('invoice-number')).toBeNull());
+    expect(errorOf('invoice-issue-date')).toHaveTextContent(
+      'Issue date is required'
+    );
+  });
+
+  it('offers the next number only for a project with a key, following the choice', async () => {
+    const user = userEvent.setup();
+    openDialog({ projects: projectRows, startOn: null });
+    await pickDate('Issue date', '2026-10-01');
+
+    await user.selectOptions(await picker(), 'Website');
+    await waitFor(() =>
+      expect(screen.getByLabelText('Number')).toHaveAttribute(
+        'placeholder',
+        'Next: OCTA/26-27/WEB/008'
+      )
+    );
+
+    await user.selectOptions(screen.getByLabelText('Project'), 'Mobile app');
+    await waitFor(() =>
+      expect(screen.getByLabelText('Number')).not.toHaveAttribute('placeholder')
+    );
+  });
+
+  it('blocks Save, with the no-rate message, for a project whose country has no rate', async () => {
+    const user = userEvent.setup();
+    serve({ draft: draftEnvelope({ ...draftInrBody, exchangeRate: null }) });
+    openDialog({ projects: projectRows, startOn: null });
+
+    await user.selectOptions(await picker(), 'Website');
+
+    expect(await screen.findByText(NO_RATE_SENTENCE)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('says it is loading the projects until the list is there', async () => {
+    renderWithProviders(
+      <InvoiceFormDialog open onOpenChange={onOpenChange} projectId={1} />
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading projects…');
+
+    await picker();
+    expect(screen.queryByText('Loading projects…')).not.toBeInTheDocument();
+  });
+
+  it('says it could not load the projects, and tries again', async () => {
+    const user = userEvent.setup();
+    vi.mocked(coreApi.get).mockRejectedValue(failure(500));
+    renderWithProviders(
+      <InvoiceFormDialog open onOpenChange={onOpenChange} projectId={1} />
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load the projects.'
+    );
+
+    serve();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await picker()).toBeInTheDocument();
   });
 });
 
@@ -378,12 +580,7 @@ describe('InvoiceFormDialog: adding to a retainer project', () => {
       return (
         <>
           <button onClick={() => setOpen(true)}>Open it</button>
-          <InvoiceFormDialog
-            open={open}
-            onOpenChange={setOpen}
-            projectId={1}
-            billingType="retainer"
-          />
+          <InvoiceFormDialog open={open} onOpenChange={setOpen} projectId={1} />
         </>
       );
     }
@@ -1572,17 +1769,18 @@ describe('InvoiceFormDialog: billed in dollars', () => {
 });
 
 describe('InvoiceFormDialog: the tax rate field', () => {
-  it('sits with the discount, after it, on the third line', async () => {
+  it('sits with the discount, after it and before the paid date, on the last line', async () => {
     openDialog();
     await screen.findByRole('group', { name: 'Line 1' });
 
     const row = (label: string) =>
       screen.getByLabelText(label).closest('[data-slot="field"]')
         ?.parentElement;
-    expect(row('Tax rate (%)')).toBe(row('Due date'));
     expect(row('Tax rate (%)')).toBe(row('Discount (%)'));
-    const order = ['Due date', 'Paid date', 'Discount (%)', 'Tax rate (%)'].map(
-      (label) => screen.getByLabelText(label)
+    expect(row('Tax rate (%)')).toBe(row('Paid date'));
+    expect(row('Tax rate (%)')).not.toBe(row('Due date'));
+    const order = ['Discount (%)', 'Tax rate (%)', 'Paid date'].map((label) =>
+      screen.getByLabelText(label)
     );
     order.slice(1).forEach((input, i) => {
       expect(
