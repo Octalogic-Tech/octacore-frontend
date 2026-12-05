@@ -1336,3 +1336,58 @@ describe('ProjectDetailPage: the invoice menu', () => {
     );
   });
 });
+
+describe('ProjectDetailPage: what was received', () => {
+  const recorded = invoicesEnvelope([
+    {
+      ...invoiceRows[0],
+      receivedPaise: 8_300_050,
+      tdsPercent: null,
+      receiptRate: 83.456789,
+      transferFeePaise: 25_000,
+      inwardGstPaise: 4_500,
+    },
+    invoiceRows[1],
+  ]);
+
+  it('has a Received column right after Amount on the Invoices tab', async () => {
+    serve({ invoices: recorded });
+    renderAt(INVOICES_TAB);
+    await screen.findByRole('button', { name: 'Actions for INV-001' });
+
+    expect(
+      within(screen.getByRole('table', { name: 'Invoices' }))
+        .getAllByRole('columnheader')
+        .map((head) => head.textContent)
+    ).toEqual([
+      'Number',
+      'Issued',
+      'Due',
+      'Amount',
+      'Received',
+      'Status',
+      'Actions',
+    ]);
+  });
+
+  it('shows what reached the bank on a paid invoice, a dash on an unpaid one, and the rest on hover', async () => {
+    serve({ invoices: recorded });
+    const user = userEvent.setup();
+    renderAt(INVOICES_TAB);
+
+    const button = await screen.findByRole('button', {
+      name: 'Payment details for INV-001',
+    });
+    expect(button).toHaveTextContent('₹83,000.50');
+    const unpaidRow = screen.getByText('INV-002').closest('tr');
+    expect((unpaidRow as HTMLTableRowElement).cells[4]).toHaveTextContent('—');
+
+    await user.hover(button);
+
+    const popup = await screen.findByRole('dialog', {
+      name: 'Payment details',
+    });
+    expect(popup).toHaveTextContent('Transfer fees');
+    expect(popup).toHaveTextContent('₹250.00');
+  });
+});

@@ -178,8 +178,10 @@ describe('InvoicesPage: reading', () => {
     expect(row.getByText('10 Nov 2026')).toBeInTheDocument();
     expect(row.getByText('$8,000.00')).toBeInTheDocument();
     expect(row.getByText('Overdue')).toBeInTheDocument();
-    // No client on the project, so a dash in its place.
-    expect(row.getByText('—')).toBeInTheDocument();
+    // No client on the project, so a dash in its place (the Client cell; the unpaid Received cell has one too).
+    expect(
+      (rowFor('INV-003') as HTMLTableRowElement).cells[1]
+    ).toHaveTextContent('—');
   });
 
   it('shows what each invoice’s client pays in its own currency: rupees grouped the Indian way, dollars as before', async () => {
@@ -201,7 +203,10 @@ describe('InvoicesPage: reading', () => {
     await renderLoaded();
     const row = within(rowFor('INV-002'));
     expect(row.getByText('Acme')).toBeInTheDocument();
-    expect(row.getByText('—')).toBeInTheDocument();
+    // No due date, so a dash in the Due cell.
+    expect(
+      (rowFor('INV-002') as HTMLTableRowElement).cells[4]
+    ).toHaveTextContent('—');
     expect(row.getByText('Unpaid')).toBeInTheDocument();
   });
 });
@@ -906,5 +911,83 @@ describe('InvoicesPage: adding an invoice', () => {
     expect(dialog.getByLabelText('Project')).toHaveDisplayValue(
       'Choose a project'
     );
+  });
+});
+
+describe('InvoicesPage: what was received', () => {
+  /** INV-005 (paid) with ₹83,000.50 recorded, converted at 83.456789, after fees and GST. */
+  const withDetails = () =>
+    invoices.map((invoice) =>
+      invoice.number === 'INV-005'
+        ? {
+            ...invoice,
+            receivedPaise: 8_300_050,
+            tdsPercent: null,
+            receiptRate: 83.456789,
+            transferFeePaise: 25_000,
+            inwardGstPaise: 4_500,
+          }
+        : invoice
+    );
+
+  it('has a Received column right after Amount', async () => {
+    await renderLoaded();
+
+    expect(
+      screen.getAllByRole('columnheader').map((head) => head.textContent)
+    ).toEqual([
+      'Number',
+      'Client',
+      'Project',
+      'Issued',
+      'Due',
+      'Amount',
+      'Received',
+      'Status',
+      'Actions',
+    ]);
+  });
+
+  it('shows what reached the bank in rupees on a paid invoice, and a dash on an unpaid one', async () => {
+    serve({ invoices: withDetails() });
+    const user = await renderLoaded();
+    await user.selectOptions(screen.getByLabelText('Status'), 'all');
+
+    const received = (number: string) =>
+      (rowFor(number) as HTMLTableRowElement).cells[6];
+    expect(
+      within(received('INV-005')).getByRole('button', {
+        name: 'Payment details for INV-005',
+      })
+    ).toHaveTextContent('₹83,000.50');
+    expect(received('INV-002')).toHaveTextContent('—');
+    expect(
+      within(received('INV-002')).queryByRole('button')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the rest of how it was paid on hover, without opening a dialog', async () => {
+    serve({ invoices: withDetails() });
+    const user = await renderLoaded();
+    await user.selectOptions(screen.getByLabelText('Status'), 'all');
+
+    await user.hover(
+      screen.getByRole('button', { name: 'Payment details for INV-005' })
+    );
+
+    const popup = await screen.findByRole('dialog', {
+      name: 'Payment details',
+    });
+    expect(
+      Array.from(popup.querySelectorAll('dt')).map((term) => [
+        term.textContent,
+        term.nextElementSibling?.textContent,
+      ])
+    ).toEqual([
+      ['Received', '₹83,000.50'],
+      ['Rate', '₹83.456789 per $1'],
+      ['Transfer fees', '₹250.00'],
+      ['INW GST', '₹45.00'],
+    ]);
   });
 });

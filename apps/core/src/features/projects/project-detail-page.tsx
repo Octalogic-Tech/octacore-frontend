@@ -32,6 +32,7 @@ import {
 } from './api';
 import { useInvoiceActions } from './invoice-actions';
 import { InvoiceFormDialog } from './invoice-form-dialog';
+import { ReceivedCell } from './invoice-received-cell';
 import { ProjectFormDialog } from './project-form-dialog';
 import { ProjectOverview } from './project-overview';
 import { ProjectStatusBadge } from './project-status-badge';
@@ -202,6 +203,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                         <TableHead>Issued</TableHead>
                         <TableHead>Due</TableHead>
                         <TableHead className="text-right">Amount</TableHead>
+                        <TableHead className="text-right">Received</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead className="text-right">Actions</TableHead>
                       </TableRow>
@@ -229,6 +231,9 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                           </TableCell>
                           <TableCell className="tabular text-right">
                             {formatMoney(invoice.totalCents, invoice)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <ReceivedCell invoice={invoice} />
                           </TableCell>
                           <TableCell>
                             {invoice.paidDate ? (

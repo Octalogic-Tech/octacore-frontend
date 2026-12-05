@@ -25,6 +25,7 @@ import { formatMoney } from '@/features/expenses/money';
 import { useAllInvoices, useProjects } from '@/features/projects/api';
 import { useInvoiceActions } from '@/features/projects/invoice-actions';
 import { InvoiceFormDialog } from '@/features/projects/invoice-form-dialog';
+import { ReceivedCell } from '@/features/projects/invoice-received-cell';
 import { invoicesToCsv } from './csv';
 import {
   STATUS_LABELS,
@@ -252,6 +253,7 @@ export function InvoicesPage() {
                     <TableHead>Issued</TableHead>
                     <TableHead>Due</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
+                    <TableHead className="text-right">Received</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
@@ -283,6 +285,9 @@ export function InvoicesPage() {
                       </TableCell>
                       <TableCell className="tabular text-right">
                         {formatMoney(invoice.totalCents, invoice)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <ReceivedCell invoice={invoice} />
                       </TableCell>
                       <TableCell>
                         <StatusBadge invoice={invoice} today={today} />
