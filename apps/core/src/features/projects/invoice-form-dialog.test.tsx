@@ -10,6 +10,7 @@ import {
   inrInvoiceRow,
   invoiceRows,
   nextNumberEnvelope,
+  noPayment,
 } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
 import { InvoiceFormDialog } from './invoice-form-dialog';
@@ -236,6 +237,7 @@ describe('InvoiceFormDialog: adding to a retainer project', () => {
       periodEnd: null,
       discountPercent: 0,
       taxRate: 0,
+      ...noPayment,
       lineItems: [
         {
           description: 'Asha Rao — Mobile',
@@ -573,6 +575,7 @@ describe('InvoiceFormDialog: adding to a fixed cost project', () => {
       periodEnd: null,
       discountPercent: 0,
       taxRate: 0,
+      ...noPayment,
       lineItems: [
         {
           description: 'Milestone 1',
@@ -895,6 +898,7 @@ describe('InvoiceFormDialog: editing', () => {
       periodEnd: '2026-09-30',
       discountPercent: 0,
       taxRate: 0,
+      ...noPayment,
       lineItems: [
         {
           description: 'Asha Rao — Mobile',
@@ -935,6 +939,7 @@ describe('InvoiceFormDialog: editing', () => {
       periodEnd: '2026-09-30',
       discountPercent: 0,
       taxRate: 0,
+      ...noPayment,
       lineItems: [
         {
           description: 'October retainer',
@@ -1426,6 +1431,7 @@ describe('InvoiceFormDialog: billed in rupees', () => {
       periodEnd: null,
       discountPercent: 0,
       taxRate: 18,
+      ...noPayment,
       lineItems: [
         {
           description: 'Asha Rao — Mobile',
@@ -1723,6 +1729,7 @@ describe('InvoiceFormDialog: editing an invoice in rupees', () => {
       periodEnd: null,
       discountPercent: 0,
       taxRate: 18,
+      ...noPayment,
       lineItems: [
         {
           description: 'Mobile app build',

@@ -17,6 +17,7 @@ import { addMonths, endOfMonth } from '@/lib/format';
 import { formatUsd, toAmountText } from '@/lib/money';
 import { useInvoiceDraft, useNextInvoiceNumber, useSaveInvoice } from './api';
 import { NO_RATE_SENTENCE, billingTermsText, rateText } from './billing';
+import { isIndiaInvoice } from './invoice-payment';
 import {
   blankLine,
   draftToLines,
@@ -123,6 +124,8 @@ function InvoiceEditor({
   onClose,
 }: InvoiceEditorProps) {
   const adding = invoice === undefined;
+  // Which set of payment details an invoice takes: its own currency decides.
+  const india = invoice !== undefined && isIndiaInvoice(invoice);
   // With a key the server can number a new invoice; when editing, or with no key, a number must be given.
   const numberRequired = !adding || !projectKey;
   const unit = billingType === 'retainer' ? 'Hours' : 'Units';
@@ -138,8 +141,16 @@ function InvoiceEditor({
     setValue,
     formState: { errors, isSubmitting },
   } = useForm<InvoiceFormValues>({
-    resolver: zodResolver(makeInvoiceFormSchema({ numberRequired })),
-    defaultValues: toInvoiceFormValues(invoice, projectDiscountPercent),
+    // Until the project picker and the paid section land the form is as it was: no project to choose and no payment
+    // fields, so `paid` stays false here (nothing about payment is validated) and is read from the Paid date when
+    // saving. An invoice's recorded details ride along untouched in the form values.
+    resolver: zodResolver(
+      makeInvoiceFormSchema({ numberRequired, india, projectRequired: false })
+    ),
+    defaultValues: {
+      ...toInvoiceFormValues(invoice, projectDiscountPercent),
+      paid: false,
+    },
   });
   const { fields, append, remove, replace } = useFieldArray({
     control,
@@ -215,7 +226,11 @@ function InvoiceEditor({
     if (unbillable) return;
     setFailure(null);
     try {
-      await save.mutateAsync({ id: invoice?.id, body: toInvoiceBody(values) });
+      // The paid date field stands in for the "Mark as paid" box until the box exists: a date means paid.
+      await save.mutateAsync({
+        id: invoice?.id,
+        body: toInvoiceBody({ ...values, paid: values.paidDate !== '' }, india),
+      });
     } catch (error) {
       // Saving again would repeat a call that cannot succeed: a 409 on add (the project is gone) or a 404 on edit
       // (the invoice is). Anything else may be a passing fault, so it says to try again.

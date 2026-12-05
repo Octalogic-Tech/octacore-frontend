@@ -1,12 +1,20 @@
 import { z } from 'zod';
 import { taxRateProblem } from '@/features/countries/schema';
 import { convertToCents } from '@/features/expenses/money';
+import { addMonths } from '@/lib/format';
 import {
   MAX_CENTS,
   amountProblem,
   parseAmount,
   toAmountText,
 } from '@/lib/money';
+import {
+  emptyPaymentDetails,
+  paymentDetailProblems,
+  paymentDetailValuesOf,
+  toPaymentDetailsBody,
+  type PaymentDetailsBody,
+} from './invoice-payment';
 
 const nullToEmpty = (text: string | null) => text ?? '';
 const orNull = (text: string) => (text === '' ? null : text);
@@ -554,22 +562,38 @@ export const blankLine: LineFormValues = {
 
 /**
  * `numberRequired` is false only when adding to a project that has a key: then the server numbers an invoice left
- * without one. When editing, or on a project with no key, a number must be given.
+ * without one. When editing, or on a project with no key, a number must be given. `india` is whether the invoice is
+ * in INR, which decides the payment fields it takes, and `projectRequired` whether a project must be chosen (adding).
  */
 export function makeInvoiceFormSchema({
   numberRequired,
+  india,
+  projectRequired,
 }: {
   numberRequired: boolean;
+  india: boolean;
+  projectRequired: boolean;
 }) {
   return z
     .object({
+      // The project's id as the select holds it; empty is none chosen.
+      projectId: projectRequired
+        ? z.string().min(1, 'Choose a project')
+        : z.string(),
       number: numberRequired
         ? z.string().trim().min(1, 'Number is required')
         : z.string().trim(),
       description: z.string().trim(),
       issueDate: z.string().min(1, 'Issue date is required'),
       dueDate: z.string(),
+      // The "Mark as paid" box. The date and the details below count only while it is ticked.
+      paid: z.boolean(),
       paidDate: z.string(),
+      receivedAmount: z.string(),
+      tdsPercent: z.string(),
+      receiptRate: z.string(),
+      transferFee: z.string(),
+      inwardGst: z.string(),
       periodStart: z.string(),
       periodEnd: z.string(),
       discountPercent: discountField,
@@ -586,6 +610,18 @@ export function makeInvoiceFormSchema({
       lines: z.array(lineFormSchema).min(1, 'Add at least one line'),
     })
     .superRefine((values, context) => {
+      if (values.paid) {
+        if (values.paidDate === '')
+          context.addIssue({
+            code: 'custom',
+            path: ['paidDate'],
+            message: 'Date paid is required',
+          });
+        for (const [field, message] of Object.entries(
+          paymentDetailProblems(values, india)
+        ))
+          context.addIssue({ code: 'custom', path: [field], message });
+      }
       const hasStart = values.periodStart !== '';
       const hasEnd = values.periodEnd !== '';
       if (hasStart !== hasEnd) {
@@ -606,16 +642,21 @@ export function makeInvoiceFormSchema({
 
 export const invoiceFormSchema = makeInvoiceFormSchema({
   numberRequired: true,
+  india: false,
+  projectRequired: false,
 });
 
 export type InvoiceFormValues = z.infer<typeof invoiceFormSchema>;
 
 export const emptyInvoiceForm: InvoiceFormValues = {
+  projectId: '',
   number: '',
   description: '',
   issueDate: '',
   dueDate: '',
+  paid: false,
   paidDate: '',
+  ...emptyPaymentDetails,
   periodStart: '',
   periodEnd: '',
   // The dialog replaces this with the project's discount when it adds an invoice.
@@ -639,11 +680,15 @@ export function toInvoiceFormValues(
       discountPercent: String(projectDiscountPercent),
     };
   return {
+    projectId: String(invoice.projectId),
     number: invoice.number,
     description: invoice.description,
     issueDate: invoice.issueDate,
     dueDate: invoice.dueDate ?? '',
+    // Paid with nothing recorded (paid before details existed) opens ticked with blank details.
+    paid: invoice.paidDate !== null,
     paidDate: invoice.paidDate ?? '',
+    ...paymentDetailValuesOf(invoice),
     periodStart: invoice.periodStart ?? '',
     periodEnd: invoice.periodEnd ?? '',
     discountPercent: String(invoice.discountPercent),
@@ -660,6 +705,49 @@ export function toInvoiceFormValues(
   };
 }
 
+/**
+ * A new invoice started from an existing one: its project, description, lines, discount and tax rate are copied, its
+ * number is left for the server to give, and the dates start from `today` (the due date follows the issue date by the
+ * same three months the form uses). The period, the paid state and every payment detail start blank.
+ */
+export function duplicateToFormValues(
+  source: InvoiceRow,
+  today: string
+): InvoiceFormValues {
+  return {
+    ...toInvoiceFormValues(source),
+    number: '',
+    issueDate: today,
+    dueDate: addMonths(today, 3),
+    periodStart: '',
+    periodEnd: '',
+    paid: false,
+    paidDate: '',
+    ...emptyPaymentDetails,
+  };
+}
+
+const sameLine = (a: LineFormValues, b: LineFormValues) =>
+  a.description === b.description &&
+  a.headcount === b.headcount &&
+  a.quantity === b.quantity &&
+  a.rate === b.rate;
+
+/**
+ * Whether the person has left the lines alone: the one blank line, or exactly what the draft last put there. Lines
+ * that are still untouched may be replaced when the project changes; typed ones may not.
+ */
+export function linesAreUntouched(
+  current: LineFormValues[],
+  seeded: LineFormValues[]
+): boolean {
+  if (current.length === 1 && sameLine(current[0], blankLine)) return true;
+  return (
+    current.length === seeded.length &&
+    current.every((line, index) => sameLine(line, seeded[index]))
+  );
+}
+
 export interface LineItemBody {
   description: string;
   headcount: number;
@@ -668,7 +756,7 @@ export interface LineItemBody {
   rateCents: number;
 }
 
-export interface InvoiceBody {
+export interface InvoiceBody extends PaymentDetailsBody {
   /** Null on a create lets the server number the invoice from its project's key. */
   number: string | null;
   description: string | null;
@@ -685,14 +773,22 @@ export interface InvoiceBody {
   lineItems: LineItemBody[];
 }
 
-/** An invoice cannot move to another project, so the body never carries one; a create adds `projectId`. */
-export function toInvoiceBody(values: InvoiceFormValues): InvoiceBody {
+/**
+ * An invoice cannot move to another project, so the body never carries one; a create adds `projectId`. `india` is
+ * whether the invoice is in INR. While "Mark as paid" is not ticked, the paid date and the five details go as null
+ * whatever the fields hold, so unticking a paid invoice clears them in the service.
+ */
+export function toInvoiceBody(
+  values: InvoiceFormValues,
+  india: boolean
+): InvoiceBody {
   return {
     number: orNull(values.number),
     description: orNull(values.description),
     issueDate: values.issueDate,
     dueDate: orNull(values.dueDate),
-    paidDate: orNull(values.paidDate),
+    paidDate: values.paid ? orNull(values.paidDate) : null,
+    ...toPaymentDetailsBody(values.paid ? values : emptyPaymentDetails, india),
     periodStart: orNull(values.periodStart),
     periodEnd: orNull(values.periodEnd),
     discountPercent: percentOf(values.discountPercent),
