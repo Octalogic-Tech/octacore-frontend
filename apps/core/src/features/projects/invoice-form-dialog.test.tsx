@@ -100,6 +100,8 @@ const SAMPLE_DRAFT = draftEnvelope({
 
 interface Served {
   draft?: unknown;
+  /** A project's own draft, by its id; every other project answers `draft`. */
+  drafts?: Record<number, unknown>;
   /** What the next-number route answers for an issue date; null answers a project with no key. */
   next?: (issueDate: string) => string | null;
 }
@@ -107,13 +109,16 @@ interface Served {
 /** The projects the service answers GET /projects with, and the cache starts with: see `servedProjects`. */
 let served: unknown[] = projectRows;
 
-const serve = ({ draft, next }: Served = {}) =>
+const serve = ({ draft, drafts, next }: Served = {}) =>
   vi.mocked(coreApi.get).mockImplementation((async (
     path: string,
     config?: { params?: { issueDate?: string } }
   ) => {
     if (path === '/projects') return { data: projectsEnvelope(served) };
-    if (DRAFT_ROUTE.test(path)) return { data: draft ?? draftEnvelope() };
+    if (DRAFT_ROUTE.test(path)) {
+      const id = Number(path.split('/')[2]);
+      return { data: drafts?.[id] ?? draft ?? draftEnvelope() };
+    }
     if (NEXT_ROUTE.test(path)) {
       const issueDate = config?.params?.issueDate ?? '';
       return {
@@ -2253,5 +2258,189 @@ describe('InvoiceFormDialog: Mark as paid', () => {
         'Choose a project first: its currency decides the payment fields.'
       )
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('InvoiceFormDialog: changing the project', () => {
+  // Website bills in rupees, Legacy portal and Billing portal in dollars; each answers its own draft.
+  const rupeeProject = projectRows[0];
+  const dollarProject = projectRows[2];
+  const otherDollarProject = {
+    ...projectRows[2],
+    id: 5,
+    name: 'Billing portal',
+    discountPercent: 5,
+  };
+  const OTHER_DOLLAR_DRAFT = draftEnvelope({
+    ...draftBody,
+    taxRate: 5,
+    lineItems: [
+      {
+        description: 'Cara Lee — QA',
+        headcount: 1,
+        quantity: 160,
+        rateCents: 9000,
+      },
+    ],
+  });
+  const DRAFTS = {
+    1: draftEnvelope(draftInrBody),
+    3: draftEnvelope(draftBody),
+    5: OTHER_DOLLAR_DRAFT,
+  };
+  const choose = (name: string) =>
+    userEvent.selectOptions(screen.getByLabelText('Project'), name);
+  const box = () => screen.getByRole('checkbox', { name: 'Mark as paid' });
+
+  /** Opens on Legacy portal (dollars) with its draft's lines in. */
+  async function openOnDollars(extra: Partial<Served> = {}) {
+    serve({ drafts: DRAFTS, ...extra });
+    openDialog({
+      projects: [dollarProject, otherDollarProject, rupeeProject],
+      startOn: 3,
+    });
+    await screen.findByDisplayValue('Asha Rao — Mobile');
+  }
+
+  it('seeds the lines, the tax rate and the discount from the first project chosen', async () => {
+    serve({ drafts: DRAFTS });
+    openDialog({
+      projects: [{ ...rupeeProject, discountPercent: 7.5 }, dollarProject],
+      startOn: null,
+    });
+
+    await choose('Website');
+
+    expect(await screen.findByDisplayValue('Asha Rao — Mobile')).toBeVisible();
+    expect(screen.getByLabelText('Line 1 rate')).toHaveValue('13237.50');
+    expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('18');
+    expect(screen.getByLabelText('Discount (%)')).toHaveValue('7.5');
+  });
+
+  it('keeps lines typed before a project was chosen, and still fills in the tax rate', async () => {
+    const user = userEvent.setup();
+    serve({ drafts: DRAFTS });
+    openDialog({ projects: [rupeeProject, dollarProject], startOn: null });
+    await user.type(
+      await screen.findByLabelText('Line 1 description'),
+      'Typed work'
+    );
+
+    await user.selectOptions(screen.getByLabelText('Project'), 'Website');
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('18')
+    );
+    expect(screen.getByLabelText('Line 1 description')).toHaveValue(
+      'Typed work'
+    );
+    expect(screen.queryByDisplayValue('Asha Rao — Mobile')).toBeNull();
+  });
+
+  it('in the same currency, lines, tax rate and discount nobody touched follow the new project', async () => {
+    await openOnDollars();
+
+    await choose('Billing portal');
+
+    expect(await screen.findByDisplayValue('Cara Lee — QA')).toBeVisible();
+    expect(screen.queryByDisplayValue('Asha Rao — Mobile')).toBeNull();
+    expect(screen.queryByLabelText('Line 2 rate')).toBeNull();
+    expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('5');
+    expect(screen.getByLabelText('Discount (%)')).toHaveValue('5');
+  });
+
+  it('in the same currency, what was typed stays: a line, the tax rate, the discount, the number and the description', async () => {
+    const user = userEvent.setup();
+    await openOnDollars();
+    await user.type(screen.getByLabelText('Number'), 'INV-7');
+    await user.type(screen.getByLabelText('Description'), 'Kept');
+    await user.clear(screen.getByLabelText('Line 1 rate'));
+    await user.type(screen.getByLabelText('Line 1 rate'), '99');
+    await user.clear(screen.getByLabelText('Tax rate (%)'));
+    await user.type(screen.getByLabelText('Tax rate (%)'), '7');
+    await user.clear(screen.getByLabelText('Discount (%)'));
+    await user.type(screen.getByLabelText('Discount (%)'), '3');
+
+    await choose('Billing portal');
+
+    // The lines are hidden while the new draft loads, so finding one means it is done.
+    expect(await screen.findByLabelText('Line 1 rate')).toHaveValue('99');
+    expect(screen.getByLabelText('Line 1 description')).toHaveValue(
+      'Asha Rao — Mobile'
+    );
+    expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('7');
+    expect(screen.getByLabelText('Discount (%)')).toHaveValue('3');
+    expect(screen.getByLabelText('Number')).toHaveValue('INV-7');
+    expect(screen.getByLabelText('Description')).toHaveValue('Kept');
+  });
+
+  it('in the same currency, the payment details stay', async () => {
+    const user = userEvent.setup();
+    await openOnDollars();
+    await user.click(box());
+    await user.type(screen.getByLabelText('Received amount (₹)'), '830.00');
+    await user.type(screen.getByLabelText('Rate (₹ per $1)'), '83.45');
+
+    await choose('Billing portal');
+    await screen.findByDisplayValue('Cara Lee — QA');
+
+    expect(screen.getByLabelText('Received amount (₹)')).toHaveValue('830.00');
+    expect(screen.getByLabelText('Rate (₹ per $1)')).toHaveValue('83.45');
+  });
+
+  it('empties the lines when the new project has nothing to bill and they were not touched', async () => {
+    await openOnDollars({
+      drafts: { ...DRAFTS, 5: draftEnvelope({ ...draftBody, lineItems: [] }) },
+    });
+
+    await choose('Billing portal');
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Line 1 description')).toHaveValue('')
+    );
+    expect(screen.queryByLabelText('Line 2 description')).toBeNull();
+  });
+
+  it('on a different currency, the payment details are cleared, the box and the date stay, and the fields switch', async () => {
+    const user = userEvent.setup();
+    await openOnDollars();
+    await user.click(box());
+    await pickDate('Date paid', '2026-10-15');
+    await user.type(screen.getByLabelText('Received amount (₹)'), '830.00');
+    await user.type(screen.getByLabelText('Rate (₹ per $1)'), '83.45');
+    await user.type(screen.getByLabelText('Transfer fees (₹)'), '10.00');
+    await user.type(screen.getByLabelText('INW GST (₹)'), '1.00');
+
+    await choose('Website');
+
+    expect(await screen.findByLabelText('TDS (%)')).toHaveValue('');
+    expect(box()).toBeChecked();
+    expect(screen.getByLabelText('Date paid')).toHaveValue('2026-10-15');
+    expect(screen.getByLabelText('Received amount (₹)')).toHaveValue('');
+    expect(screen.queryByLabelText(/^Rate/)).toBeNull();
+    expect(screen.queryByLabelText('Transfer fees (₹)')).toBeNull();
+
+    // And back: what was never typed in dollars is not there either.
+    await choose('Legacy portal');
+    expect(await screen.findByLabelText('Rate (₹ per $1)')).toHaveValue('');
+    expect(screen.getByLabelText('Transfer fees (₹)')).toHaveValue('');
+    expect(screen.getByLabelText('Date paid')).toHaveValue('2026-10-15');
+  });
+
+  it('on a different currency, typed lines and the tax rate are replaced by the new project’s draft', async () => {
+    const user = userEvent.setup();
+    await openOnDollars();
+    await user.clear(screen.getByLabelText('Line 1 rate'));
+    await user.type(screen.getByLabelText('Line 1 rate'), '99');
+    await user.clear(screen.getByLabelText('Tax rate (%)'));
+    await user.type(screen.getByLabelText('Tax rate (%)'), '7');
+
+    await choose('Website');
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Line 1 rate')).toHaveValue('13237.50')
+    );
+    expect(screen.getByLabelText('Line 2 rate')).toHaveValue('6618.75');
+    expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('18');
   });
 });

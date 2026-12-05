@@ -13,21 +13,28 @@ import { formatUsd, toAmountText } from '@/lib/money';
 import { useInvoiceDraft, useNextInvoiceNumber, useSaveInvoice } from './api';
 import { NO_RATE_SENTENCE, billingTermsText, rateText } from './billing';
 import { InvoicePaidSection } from './invoice-paid-section';
-import { isIndiaInvoice } from './invoice-payment';
+import { emptyPaymentDetails, isIndiaInvoice } from './invoice-payment';
 import {
   blankLine,
   draftToLines,
   lineAmount,
   invoiceTotals,
+  linesAreUntouched,
   makeInvoiceFormSchema,
   toInvoiceBody,
   toInvoiceFormValues,
   type InvoiceFormValues,
   type InvoiceRow,
+  type LineFormValues,
   type ProjectRow,
 } from './schema';
 
 type Failure = 'failed' | 'changed-elsewhere' | null;
+
+// The details of how it was paid, which belong to one currency and are cleared when the project's changes.
+const PAYMENT_DETAIL_FIELDS = Object.keys(
+  emptyPaymentDetails
+) as (keyof typeof emptyPaymentDetails)[];
 
 const PAID_NEEDS_PROJECT =
   'Choose a project first: its currency decides the payment fields.';
@@ -121,6 +128,7 @@ export function InvoiceForm({
     watch,
     getValues,
     setValue,
+    clearErrors,
     formState: { errors, isSubmitting },
   } = form;
   const { fields, append, remove, replace } = useFieldArray({
@@ -136,7 +144,15 @@ export function InvoiceForm({
     issueDate,
     keyed && addMonths(issueDate, 0) !== ''
   );
-  const seeded = useRef(false);
+  // What this form last put in by itself, so a value is replaced when the project changes only while it is still
+  // exactly that, never once the person has typed over it (the rule the two dates below follow too).
+  const appliedProject = useRef<number | null>(null);
+  const seededLines = useRef<LineFormValues[] | null>(null);
+  const seededTax = useRef<string | null>(null);
+  const seededDiscount = useRef(String(project?.discountPercent ?? 0));
+  // Set when a project in another currency is chosen: its draft's lines and tax rate then replace what is there,
+  // typed or not, since typed amounts would be in the old currency.
+  const reseed = useRef(false);
   // The last value this form filled in by itself. A date is only ever replaced while it is empty or still exactly
   // this: a date the person typed, or one already saved on an invoice, is never touched.
   const autoDue = useRef('');
@@ -150,17 +166,56 @@ export function InvoiceForm({
   }, [isSubmitting, onBusyChange]);
   useEffect(() => () => onBusyChange(false), [onBusyChange]);
 
-  // The draft fills the lines and the tax rate once, when it arrives, and nothing else: whatever was typed in the header
-  // stays, the tax rate included. An empty draft (a fixed cost project, or a retainer with no resources) leaves the one
-  // blank line.
+  // Each project's draft fills the lines and the tax rate once, when it arrives, and nothing else: whatever was typed in
+  // the header stays. The lines and the tax rate are only replaced while they are untouched (still blank, or exactly
+  // what the last draft put there), or when the project's currency changed. An empty draft (a fixed cost project, or a
+  // retainer with no resources) leaves the one blank line.
   useEffect(() => {
-    if (!adding || seeded.current || !draft.data) return;
-    seeded.current = true;
+    if (!adding || !draft.data || projectNumber === null) return;
+    if (appliedProject.current === projectNumber) return;
+    appliedProject.current = projectNumber;
+    const forced = reseed.current;
+    reseed.current = false;
     const seed = draftToLines(draft.data);
-    if (seed.length > 0) replace(seed);
-    if (getValues('taxRate') === '')
-      setValue('taxRate', String(draft.data.taxRate));
-  }, [adding, draft.data, replace, getValues, setValue]);
+    if (
+      forced ||
+      linesAreUntouched(getValues('lines'), seededLines.current ?? [])
+    ) {
+      replace(seed.length > 0 ? seed : [{ ...blankLine }]);
+      seededLines.current = seed;
+    }
+    const tax = getValues('taxRate');
+    const draftTax = String(draft.data.taxRate);
+    if (forced || tax === '' || tax === seededTax.current) {
+      setValue('taxRate', draftTax);
+      seededTax.current = draftTax;
+    }
+  }, [adding, draft.data, projectNumber, replace, getValues, setValue]);
+
+  /**
+   * Moving to another project. The payment details go when the currency changes (rupees and dollars take different
+   * ones, and a figure typed in one must not be read as the other); the box and the date stay. The discount follows
+   * the project while it is still the last project's.
+   */
+  function chooseProject(value: string) {
+    const next = projects.find((candidate) => String(candidate.id) === value);
+    const currencyChanged =
+      project !== undefined &&
+      next !== undefined &&
+      project.billing.currencyCode !== next.billing.currencyCode;
+    setChosenId(value);
+    if (next === undefined) return;
+    if (currencyChanged) {
+      reseed.current = true;
+      for (const field of PAYMENT_DETAIL_FIELDS) setValue(field, '');
+      clearErrors(PAYMENT_DETAIL_FIELDS);
+    }
+    const discount = String(next.discountPercent);
+    if (getValues('discountPercent') === seededDiscount.current) {
+      setValue('discountPercent', discount, { shouldDirty: true });
+      seededDiscount.current = discount;
+    }
+  }
 
   function fillDueDate(issue: string) {
     const due = addMonths(issue, 3);
@@ -252,7 +307,7 @@ export function InvoiceForm({
             {...projectField}
             onChange={(event) => {
               void projectField.onChange(event);
-              setChosenId(event.target.value);
+              chooseProject(event.target.value);
             }}
             disabled={!adding}
           >
