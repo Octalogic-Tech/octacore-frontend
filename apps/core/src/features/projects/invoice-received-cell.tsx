@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   Popover,
   PopoverContent,
@@ -36,6 +36,7 @@ interface ReceivedCellProps {
  */
 export function ReceivedCell({ invoice }: ReceivedCellProps) {
   const [open, setOpen] = useState(false);
+  const descriptionId = useId();
   if (invoice.receivedPaise === null) return NONE;
 
   const rupees = (paise: number) => formatMoney(paise, RUPEES);
@@ -55,50 +56,62 @@ export function ReceivedCell({ invoice }: ReceivedCellProps) {
   if (invoice.inwardGstPaise !== null)
     rows.push(['INW GST', rupees(invoice.inwardGstPaise)]);
 
+  // What a screen reader hears from the button: the details, spoken, since the popup itself is never reached.
+  const summary = rows.map(([label, value]) => `${label} ${value}`).join(', ');
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Payment details for ${invoice.number}`}
-          className="tabular inline-flex min-h-11 items-center decoration-teal decoration-2 underline-offset-[0.25em] hover:underline focus-visible:underline"
-          onPointerEnter={(event) => {
-            if (event.pointerType === 'mouse') setOpen(true);
-          }}
-          onPointerLeave={(event) => {
-            if (event.pointerType === 'mouse') setOpen(false);
-          }}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
-          onClick={(event) => {
-            event.preventDefault();
-            setOpen(true);
-          }}
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-describedby={descriptionId}
+            className="tabular inline-flex min-h-11 items-center decoration-teal decoration-2 underline-offset-[0.25em] hover:underline focus-visible:underline"
+            onPointerEnter={(event) => {
+              if (event.pointerType === 'mouse') setOpen(true);
+            }}
+            onPointerLeave={(event) => {
+              if (event.pointerType === 'mouse') setOpen(false);
+            }}
+            onFocus={() => setOpen(true)}
+            onBlur={() => setOpen(false)}
+            onClick={(event) => {
+              event.preventDefault();
+              setOpen(true);
+            }}
+          >
+            {rupees(invoice.receivedPaise)}
+            <span className="sr-only">
+              {' '}
+              payment details for {invoice.number}
+            </span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          aria-label="Payment details"
+          className="w-64"
+          align="end"
+          // Hovering must never take focus from where it is, going in or coming out: Radix would hand focus back to the
+          // button on close, and the button's own focus handler would open the popup again.
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => event.preventDefault()}
         >
-          {rupees(invoice.receivedPaise)}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        aria-label="Payment details"
-        className="w-64"
-        align="end"
-        // Hovering must never take focus from where it is, going in or coming out: Radix would hand focus back to the
-        // button on close, and the button's own focus handler would open the popup again.
-        onOpenAutoFocus={(event) => event.preventDefault()}
-        onCloseAutoFocus={(event) => event.preventDefault()}
-      >
-        <dl className="grid gap-1 text-small">
-          {rows.map(([label, value]) => (
-            <div
-              key={label}
-              className="flex items-baseline justify-between gap-4"
-            >
-              <dt>{label}</dt>
-              <dd className="tabular">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </PopoverContent>
-    </Popover>
+          <dl className="grid gap-1 text-small">
+            {rows.map(([label, value]) => (
+              <div
+                key={label}
+                className="flex items-baseline justify-between gap-4"
+              >
+                <dt>{label}</dt>
+                <dd className="tabular">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </PopoverContent>
+      </Popover>
+      <span id={descriptionId} className="sr-only">
+        {summary}
+      </span>
+    </>
   );
 }

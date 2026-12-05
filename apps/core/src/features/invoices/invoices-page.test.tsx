@@ -957,7 +957,7 @@ describe('InvoicesPage: what was received', () => {
       (rowFor(number) as HTMLTableRowElement).cells[6];
     expect(
       within(received('INV-005')).getByRole('button', {
-        name: 'Payment details for INV-005',
+        name: /payment details for INV-005/i,
       })
     ).toHaveTextContent('₹83,000.50');
     expect(received('INV-002')).toHaveTextContent('—');
@@ -972,7 +972,7 @@ describe('InvoicesPage: what was received', () => {
     await user.selectOptions(screen.getByLabelText('Status'), 'all');
 
     await user.hover(
-      screen.getByRole('button', { name: 'Payment details for INV-005' })
+      screen.getByRole('button', { name: /payment details for INV-005/i })
     );
 
     const popup = await screen.findByRole('dialog', {

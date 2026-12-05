@@ -1322,6 +1322,23 @@ describe('ProjectDetailPage: the invoice menu', () => {
     ]);
   });
 
+  it('leaves the page clickable and focus on the row’s Actions button after a dialog opened from the menu closes', async () => {
+    const user = userEvent.setup();
+    renderAt(INVOICES_TAB);
+
+    await chooseInvoiceAction('INV-002', 'Edit');
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    );
+
+    expect(document.body.style.pointerEvents).not.toBe('none');
+    const trigger = screen.getByRole('button', { name: 'Actions for INV-002' });
+    expect(trigger).toHaveFocus();
+    await user.click(trigger);
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
+  });
+
   it('duplicates an invoice: opens Duplicate invoice on this project, prefilled', async () => {
     renderAt(INVOICES_TAB);
 
@@ -1376,7 +1393,7 @@ describe('ProjectDetailPage: what was received', () => {
     renderAt(INVOICES_TAB);
 
     const button = await screen.findByRole('button', {
-      name: 'Payment details for INV-001',
+      name: /payment details for INV-001/i,
     });
     expect(button).toHaveTextContent('₹83,000.50');
     const unpaidRow = screen.getByText('INV-002').closest('tr');

@@ -35,7 +35,9 @@ const nothing = {
 };
 
 const trigger = (number: string) =>
-  screen.getByRole('button', { name: `Payment details for ${number}` });
+  screen.getByRole('button', {
+    name: new RegExp(`payment details for ${number}`, 'i'),
+  });
 
 const popup = () => screen.findByRole('dialog', { name: 'Payment details' });
 
@@ -55,6 +57,28 @@ describe('ReceivedCell', () => {
 
     expect(screen.getByText('—')).toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('is named by its amount, so a screen reader hears it in the column, and the invoice it belongs to', () => {
+    render(<ReceivedCell invoice={rupees} />);
+
+    expect(trigger('INV-001')).toHaveAccessibleName(
+      '₹2,12,400.00 payment details for INV-001'
+    );
+  });
+
+  it('describes itself with the rest of how it was paid, without the popup being open', () => {
+    const { unmount } = render(<ReceivedCell invoice={rupees} />);
+    expect(trigger('INV-001')).toHaveAccessibleDescription(
+      'Received ₹2,12,400.00, TDS 10%'
+    );
+    unmount();
+
+    render(<ReceivedCell invoice={dollars} />);
+    expect(trigger('INV-002')).toHaveAccessibleDescription(
+      'Received ₹83,000.50, Rate ₹83.456789 per $1, Transfer fees ₹250.00, INW GST ₹45.00'
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('shows what reached the bank in rupees, and the TDS of an INR invoice on hover', async () => {

@@ -305,6 +305,42 @@ describe('InvoiceFormDialog: the project picker', () => {
     expect(await picker()).toHaveDisplayValue('Unknown project');
   });
 
+  it('tells projects with the same name apart by their client, and only those', async () => {
+    openDialog({
+      projects: [
+        {
+          ...projectRows[0],
+          id: 1,
+          name: 'Website',
+          clientId: 1,
+          client: { id: 1, name: 'Acme' },
+        },
+        {
+          ...projectRows[2],
+          id: 6,
+          name: 'Website',
+          clientId: 2,
+          client: { id: 2, name: 'Globex' },
+        },
+        projectRows[1],
+      ],
+    });
+
+    const select = await picker();
+
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.textContent)
+    ).toEqual([
+      'Choose a project',
+      'Mobile app',
+      'Website — Acme',
+      'Website — Globex',
+    ]);
+    expect(select).toHaveDisplayValue('Website — Acme');
+  });
+
   it('starts empty from the Invoices page, and Save says to choose a project and posts nothing', async () => {
     const user = userEvent.setup();
     openDialog({ projects: projectRows, startOn: null });
@@ -2428,6 +2464,79 @@ describe('InvoiceFormDialog: changing the project', () => {
     expect(await screen.findByLabelText('Rate (₹ per $1)')).toHaveValue('');
     expect(screen.getByLabelText('Transfer fees (₹)')).toHaveValue('');
     expect(screen.getByLabelText('Date paid')).toHaveValue('2026-10-15');
+  });
+
+  it('applies the currency rule when the change goes through "Choose a project": nothing typed in dollars survives into rupees', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    await openOnDollars();
+    await user.clear(screen.getByLabelText('Line 1 rate'));
+    await user.type(screen.getByLabelText('Line 1 rate'), '99');
+    await user.clear(screen.getByLabelText('Tax rate (%)'));
+    await user.type(screen.getByLabelText('Tax rate (%)'), '7');
+    await user.click(box());
+    await user.type(screen.getByLabelText('Received amount (₹)'), '830.00');
+    await user.type(screen.getByLabelText('Rate (₹ per $1)'), '83.45');
+
+    await choose('Choose a project');
+    await choose('Website');
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Line 1 rate')).toHaveValue('13237.50')
+    );
+    expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('18');
+    expect(screen.getByLabelText('Received amount (₹)')).toHaveValue('');
+    expect(screen.getByLabelText('TDS (%)')).toHaveValue('');
+
+    // What is saved is the rupee draft, not the dollars that were typed.
+    await user.type(screen.getByLabelText('Number'), 'INV-9');
+    await user.type(screen.getByLabelText('Issue date'), '2026-10-01');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(coreApi.post).toHaveBeenCalled());
+    expect(coreApi.post).toHaveBeenCalledWith(
+      '/invoices',
+      expect.objectContaining({
+        projectId: 1,
+        taxRate: 18,
+        ...noPayment,
+        lineItems: [
+          expect.objectContaining({ rateCents: 1_323_750 }),
+          expect.objectContaining({ rateCents: 661_875 }),
+        ],
+      })
+    );
+  });
+
+  it('keeps typed lines on a later same-currency switch after another project’s draft never arrived', async () => {
+    const user = userEvent.setup();
+    await openOnDollars();
+    await user.clear(screen.getByLabelText('Line 1 rate'));
+    await user.type(screen.getByLabelText('Line 1 rate'), '99');
+    // The rupee project's draft never comes.
+    const served = vi.mocked(coreApi.get).getMockImplementation() as (
+      path: string,
+      config?: unknown
+    ) => Promise<unknown>;
+    vi.mocked(coreApi.get).mockImplementation(((
+      path: string,
+      config?: unknown
+    ) =>
+      path === '/projects/1/invoice-draft'
+        ? new Promise(() => undefined)
+        : served(path, config)) as never);
+
+    await choose('Website');
+    await choose('Legacy portal');
+    await choose('Billing portal');
+
+    // The tax rate and the lines are settled together, when the draft is applied.
+    await waitFor(() =>
+      expect(screen.getByLabelText('Tax rate (%)')).toHaveValue('5')
+    );
+    expect(screen.getByLabelText('Line 1 rate')).toHaveValue('99');
+    expect(screen.getByLabelText('Line 1 description')).toHaveValue(
+      'Asha Rao — Mobile'
+    );
   });
 
   it('on a different currency, typed lines and the tax rate are replaced by the new project’s draft', async () => {

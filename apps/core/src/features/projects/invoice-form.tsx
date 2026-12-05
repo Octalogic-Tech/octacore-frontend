@@ -180,9 +180,15 @@ export function InvoiceForm({
   const seededDiscount = useRef(
     duplicateOf ? '' : String(project?.discountPercent ?? 0)
   );
-  // Set when a project in another currency is chosen: its draft's lines and tax rate then replace what is there,
-  // typed or not, since typed amounts would be in the old currency.
-  const reseed = useRef(false);
+  // The currency the payment details and the lines on screen are in, which is what the next project is compared with:
+  // not the project on screen, which is nothing while "Choose a project" is picked, and is not what the values are in
+  // while a draft is still on its way. The details are cleared when a project is chosen, so they are set there; the
+  // lines are replaced when a draft is applied, so they are set there. A change of currency empties the details and
+  // replaces the lines and the tax rate, typed or not, since what was typed would be read in the new currency.
+  const detailsCurrency = useRef<string | null>(
+    project?.billing.currencyCode ?? null
+  );
+  const linesCurrency = useRef<string | null>(null);
   // The last value this form filled in by itself. A date is only ever replaced while it is empty or still exactly
   // this: a date the person typed, or one already saved on an invoice, is never touched.
   const autoDue = useRef(duplicateOf ? opening.dueDate : '');
@@ -204,8 +210,10 @@ export function InvoiceForm({
     if (!adding || !draft.data || projectNumber === null) return;
     if (appliedProject.current === projectNumber) return;
     appliedProject.current = projectNumber;
-    const forced = reseed.current;
-    reseed.current = false;
+    const forced =
+      linesCurrency.current !== null &&
+      linesCurrency.current !== draft.data.currencyCode;
+    linesCurrency.current = draft.data.currencyCode;
     const seed = draftToLines(draft.data);
     if (
       forced ||
@@ -229,17 +237,17 @@ export function InvoiceForm({
    */
   function chooseProject(value: string) {
     const next = projects.find((candidate) => String(candidate.id) === value);
-    const currencyChanged =
-      project !== undefined &&
-      next !== undefined &&
-      project.billing.currencyCode !== next.billing.currencyCode;
     setChosenId(value);
+    // "Choose a project" is no project: nothing changes until a real one is chosen.
     if (next === undefined) return;
-    if (currencyChanged) {
-      reseed.current = true;
+    if (
+      detailsCurrency.current !== null &&
+      detailsCurrency.current !== next.billing.currencyCode
+    ) {
       for (const field of PAYMENT_DETAIL_FIELDS) setValue(field, '');
       clearErrors(PAYMENT_DETAIL_FIELDS);
     }
+    detailsCurrency.current = next.billing.currencyCode;
     const discount = String(next.discountPercent);
     if (getValues('discountPercent') === seededDiscount.current) {
       setValue('discountPercent', discount, { shouldDirty: true });
@@ -313,9 +321,21 @@ export function InvoiceForm({
   // The tax line, like the discount's two, only while it takes effect: otherwise the total is the sum.
   const taxShown =
     taxRateProblem(taxRate ?? '') === null && Number(taxRate) > 0;
-  const projectChoices = [...projects].sort((a, b) =>
-    a.name.localeCompare(b.name)
+  // By name; a name two projects share gets its client beside it, so the right one can be picked.
+  const sharedNames = new Set(
+    projects
+      .map((candidate) => candidate.name)
+      .filter((name, index, all) => all.indexOf(name) !== index)
   );
+  const projectChoices = projects
+    .map((candidate) => ({
+      id: candidate.id,
+      label:
+        sharedNames.has(candidate.name) && candidate.clientName
+          ? `${candidate.name} — ${candidate.clientName}`
+          : candidate.name,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
 
   return (
     <form onSubmit={submit} noValidate className="mt-6 grid gap-6">
@@ -347,7 +367,7 @@ export function InvoiceForm({
             )}
             {projectChoices.map((choice) => (
               <option key={choice.id} value={String(choice.id)}>
-                {choice.name}
+                {choice.label}
               </option>
             ))}
           </Select>
