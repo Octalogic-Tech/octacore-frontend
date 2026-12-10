@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { formatDate } from '@/lib/format';
 import { formatInr } from '@/lib/money';
 import { pluralize } from '@/lib/format';
+import { PersonBalance } from './person-balance';
 import type { CardPlacement, Placement } from './placement';
 import type { PersonRow } from './schema';
 
@@ -195,6 +196,8 @@ export function PersonOverview({
           </dd>
         </div>
       </dl>
+
+      <PersonBalance personId={person.id} />
     </>
   );
 }

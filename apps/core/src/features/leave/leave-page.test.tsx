@@ -2,7 +2,11 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { coreApi } from '@/lib/core-api';
 import { holidaysEnvelope } from '@/test/fixtures/holidays';
-import { leaveRows, leavesEnvelope } from '@/test/fixtures/leaves';
+import {
+  balancesEnvelope,
+  leaveRows,
+  leavesEnvelope,
+} from '@/test/fixtures/leaves';
 import { peopleEnvelope } from '@/test/fixtures/people';
 import { projectsEnvelope } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
@@ -19,6 +23,7 @@ beforeEach(() => {
     if (path === '/people') return { data: peopleEnvelope() };
     if (path === '/projects') return { data: projectsEnvelope() };
     if (path === '/holidays') return { data: holidaysEnvelope() };
+    if (path === '/leaves/balances') return { data: balancesEnvelope() };
     throw new Error(`unexpected GET ${path}`);
   }) as never);
 });
@@ -86,6 +91,15 @@ describe('LeavePage', () => {
     renderWithProviders(<LeavePage />, { route: '/?tab=holidays' });
     expect(
       await screen.findByRole('table', { name: 'Holidays' })
+    ).toBeInTheDocument();
+  });
+
+  it('has a Balances tab that lists everyone’s balances', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LeavePage />);
+    await user.click(screen.getByRole('tab', { name: 'Balances' }));
+    expect(
+      await screen.findByRole('table', { name: 'Leave balances' })
     ).toBeInTheDocument();
   });
 });

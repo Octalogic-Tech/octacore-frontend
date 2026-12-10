@@ -43,10 +43,6 @@ export function balanceSetupMessage(error: unknown): string | undefined {
   return typeof data?.message === 'string' ? data.message : undefined;
 }
 
-// Asking again cannot fix a missing setting, so a 503 is not retried; anything else gets the app's one retry.
-const retryUnlessSetup = (failures: number, error: unknown) =>
-  statusOf(error) !== 503 && failures < 1;
-
 /** Everyone on staff on `asOf` (a `YYYY-MM-DD` day; today when left out), by name. */
 export function useLeaveBalances(asOf?: string) {
   return useQuery({
@@ -60,7 +56,6 @@ export function useLeaveBalances(asOf?: string) {
         ).data,
         leaveBalancesSchema
       ),
-    retry: retryUnlessSetup,
   });
 }
 
@@ -73,6 +68,5 @@ export function useLeaveBalance(personId: number) {
         (await coreApi.get(`/leaves/balances/${personId}`)).data,
         leaveBalanceSchema
       ),
-    retry: retryUnlessSetup,
   });
 }

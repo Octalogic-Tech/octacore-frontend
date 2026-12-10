@@ -8,7 +8,11 @@ import {
   allocationRows,
   allocationsEnvelope,
 } from '@/test/fixtures/allocations';
-import { leaveRows, leavesEnvelope } from '@/test/fixtures/leaves';
+import {
+  balanceEnvelope,
+  leaveRows,
+  leavesEnvelope,
+} from '@/test/fixtures/leaves';
 import { peopleEnvelope, personRows } from '@/test/fixtures/people';
 import { projectRows, projectsEnvelope } from '@/test/fixtures/projects';
 import { technologiesEnvelope } from '@/test/fixtures/technologies';
@@ -87,6 +91,7 @@ const serve = (over: Served = {}) => {
     if (path === '/allocations')
       return { data: allocationsEnvelope(mine(state.entries)) };
     if (path === '/leaves') return { data: leavesEnvelope(mine(state.leaves)) };
+    if (path === '/leaves/balances/1') return { data: balanceEnvelope() };
     if (path === '/technologies') return { data: technologiesEnvelope() };
     throw failure(404);
   }) as never);
@@ -165,6 +170,18 @@ describe('PersonDetailPage: reading', () => {
       })
     ).toHaveAttribute('href', 'https://example.com/ada-contract.pdf');
     expect(fact('Technologies')).toHaveTextContent('Nest, React');
+  });
+
+  it('shows the person’s leave balance on the overview', async () => {
+    renderAt('/resources/people/1');
+    await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' });
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: /leave balance as of 15 dec 2026/i,
+      })
+    ).toBeInTheDocument();
+    expect(await screen.findByText('2.0 days')).toBeInTheDocument();
   });
 
   it('shows a dash for what a person has none of: no salary, no contract, no technologies, no contact', async () => {
