@@ -10,9 +10,11 @@ import {
 } from '@/components/ui/dialog';
 import { Field, fieldA11y } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
 import { serviceMessage, statusOf } from '@/lib/core-api';
 import { useSaveHoliday } from './holiday-api';
 import {
+  HOLIDAY_TYPES,
   holidayFormSchema,
   toHolidayBody,
   toHolidayFormValues,
@@ -84,7 +86,8 @@ export function HolidayFormDialog({
       <DialogContent fallbackFocusId={fallbackFocusId}>
         <DialogTitle>{holiday ? 'Edit holiday' : 'New holiday'}</DialogTitle>
         <DialogDescription>
-          A leave leaves this day out when it counts its working days.
+          A public holiday is left out of a leave's days; an optional one is
+          not.
         </DialogDescription>
         <form onSubmit={submit} noValidate className="mt-6 grid gap-6">
           <Field
@@ -108,6 +111,23 @@ export function HolidayFormDialog({
               {...register('name')}
               autoComplete="off"
             />
+          </Field>
+          <Field
+            label="Kind"
+            htmlFor="holiday-type"
+            error={errors.holidayType?.message}
+            hint="Public: everyone is off. Optional: people may choose to take it; the calendar shows it so a project manager can expect people to be away."
+          >
+            <Select
+              {...fieldA11y('holiday-type', errors.holidayType?.message)}
+              {...register('holidayType')}
+            >
+              {HOLIDAY_TYPES.map((kind) => (
+                <option key={kind.value} value={kind.value}>
+                  {kind.label}
+                </option>
+              ))}
+            </Select>
           </Field>
           {failure ? (
             <p

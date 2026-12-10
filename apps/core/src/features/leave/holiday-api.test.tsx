@@ -92,7 +92,11 @@ describe('useHolidays', () => {
 });
 
 describe('useSaveHoliday', () => {
-  const body = { holidayDate: '2026-12-25', name: 'Christmas' };
+  const body = {
+    holidayDate: '2026-12-25',
+    name: 'Christmas',
+    holidayType: 'public' as const,
+  };
 
   it('adds with POST, whole', async () => {
     const adapter = serve({

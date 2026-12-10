@@ -16,6 +16,7 @@ import {
   weekdayOf,
 } from './calendar';
 import { useHolidays } from './holiday-api';
+import { HOLIDAY_COLOURS } from './holiday-colours';
 import {
   NO_ACTIVE_PROJECT,
   OTHER_COLOUR,
@@ -67,13 +68,10 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
   const config = useConfig();
 
   const working = config.data?.workingWeekdays ?? DEFAULT_WORKING_WEEKDAYS;
-  const holidayNames = useMemo(
+  const holidayOn = useMemo(
     () =>
       new Map(
-        (holidays.data ?? []).map((holiday) => [
-          holiday.holidayDate,
-          holiday.name,
-        ])
+        (holidays.data ?? []).map((holiday) => [holiday.holidayDate, holiday])
       ),
     [holidays.data]
   );
@@ -180,7 +178,7 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
                     >
                       {week.map(({ date, inMonth }) => {
                         const notWorked = !working.includes(weekdayOf(date));
-                        const holiday = holidayNames.get(date);
+                        const holiday = holidayOn.get(date);
                         const people = leavesOn(date, shown).sort((a, b) =>
                           a.person.name.localeCompare(b.person.name)
                         );
@@ -188,6 +186,15 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
                         return (
                           <td
                             key={date}
+                            // A holiday tints its whole day box, over the shading of a day not worked.
+                            style={
+                              holiday
+                                ? {
+                                    backgroundColor:
+                                      HOLIDAY_COLOURS[holiday.holidayType],
+                                  }
+                                : undefined
+                            }
                             className={cn(
                               'h-28 border-l border-rule p-1.5 align-top first:border-l-0',
                               notWorked && 'bg-secondary',
@@ -209,8 +216,18 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
                               ) : null}
                             </div>
                             {holiday ? (
-                              <p className="font-semibold text-navy-80">
-                                {holiday}
+                              <p className="font-semibold">
+                                {holiday.name}
+                                {holiday.holidayType === 'optional' ? (
+                                  <span className="ml-1 font-normal">
+                                    optional
+                                  </span>
+                                ) : (
+                                  <span className="sr-only">
+                                    {' '}
+                                    (public holiday)
+                                  </span>
+                                )}
                               </p>
                             ) : null}
                             <ul className="mt-1 grid gap-1">
@@ -290,6 +307,16 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
           <div className="mt-3 grid gap-1 text-small text-navy-80">
             <p>Dashed: pending. Shaded: not a working day.</p>
             <p>The bar and code on each name are the project.</p>
+            <p className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              <KeySwatch
+                colour={HOLIDAY_COLOURS.public}
+                label="Public holiday"
+              />
+              <KeySwatch
+                colour={HOLIDAY_COLOURS.optional}
+                label="Optional holiday: people may be away"
+              />
+            </p>
           </div>
         </div>
 
@@ -387,5 +414,19 @@ function LegendButton({
       ) : null}
       <span className="min-w-0 truncate">{entry.name}</span>
     </button>
+  );
+}
+
+/** A square of a holiday tint and its meaning, for the key under the grid. */
+function KeySwatch({ colour, label }: { colour: string; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span
+        aria-hidden="true"
+        className="inline-block size-3.5 border border-navy"
+        style={{ backgroundColor: colour }}
+      />
+      {label}
+    </span>
   );
 }

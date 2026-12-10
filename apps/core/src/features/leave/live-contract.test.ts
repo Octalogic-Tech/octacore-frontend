@@ -374,7 +374,10 @@ describe.skipIf(!base)('the running core service, leave', () => {
         name: 'Christmas',
       });
       expect(holiday.status).toBe(201);
-      holidayId = unwrap(await holiday.json(), holidayRowSchema).id;
+      const christmas = unwrap(await holiday.json(), holidayRowSchema);
+      holidayId = christmas.id;
+      // A holiday is public unless said otherwise.
+      expect(christmas.holidayType).toBe('public');
 
       const request = await send('POST', '/leaves', {
         personId: person.id,

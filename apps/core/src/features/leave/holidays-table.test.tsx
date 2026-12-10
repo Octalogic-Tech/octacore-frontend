@@ -6,6 +6,7 @@ import {
   holidayEnvelope,
   holidayRows,
   holidaysEnvelope,
+  optionalHolidayRow,
 } from '@/test/fixtures/holidays';
 import { renderWithProviders } from '@/test/utils';
 import { HolidaysTable } from './holidays-table';
@@ -56,9 +57,9 @@ describe('HolidaysTable: reading', () => {
     renderWithProviders(<HolidaysTable />);
     await screen.findByRole('table', { name: 'Holidays' });
     expect(bodyRows()).toEqual([
-      ['2 Oct 2026', 'Gandhi Jayanti'],
-      ['25 Dec 2026', 'Christmas'],
-      ['26 Jan 2027', 'Republic Day'],
+      ['2 Oct 2026', 'Gandhi Jayanti', 'Public'],
+      ['25 Dec 2026', 'Christmas', 'Public'],
+      ['26 Jan 2027', 'Republic Day', 'Public'],
     ]);
     expect(coreApi.get).toHaveBeenCalledWith('/holidays', {
       params: undefined,
@@ -69,7 +70,7 @@ describe('HolidaysTable: reading', () => {
     renderWithProviders(<HolidaysTable />);
     await screen.findByRole('table', { name: 'Holidays' });
     expect(
-      screen.getByText(/leaves the days below out when it counts/i)
+      screen.getByText(/a leave leaves it out when it counts its working days/i)
     ).toBeInTheDocument();
     expect(
       screen.getByText(/does not change the days of a leave already saved/i)
@@ -107,6 +108,7 @@ describe('HolidaysTable: adding, editing and deleting', () => {
     expect(coreApi.post).toHaveBeenCalledWith('/holidays', {
       holidayDate: '2026-11-08',
       name: 'Diwali',
+      holidayType: 'public',
     });
   });
 
@@ -128,7 +130,7 @@ describe('HolidaysTable: adding, editing and deleting', () => {
     }) as never);
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(bodyRows()[1]).toEqual(['8 Nov 2026', 'Diwali'])
+      expect(bodyRows()[1]).toEqual(['8 Nov 2026', 'Diwali', 'Public'])
     );
   });
 
@@ -183,6 +185,7 @@ describe('HolidaysTable: adding, editing and deleting', () => {
     expect(coreApi.patch).toHaveBeenCalledWith('/holidays/1', {
       holidayDate: '2026-12-25',
       name: 'Christmas Day',
+      holidayType: 'public',
     });
   });
 
@@ -203,6 +206,78 @@ describe('HolidaysTable: adding, editing and deleting', () => {
     await user.click(screen.getByRole('button', { name: 'Delete holiday' }));
     await waitFor(() =>
       expect(coreApi.delete).toHaveBeenCalledWith('/holidays/1')
+    );
+  });
+});
+
+describe('HolidaysTable: public and optional', () => {
+  it('says which kind each holiday is', async () => {
+    // The service sends them by date.
+    serve([optionalHolidayRow, holidayRows[1]]);
+    renderWithProviders(<HolidaysTable />);
+    await screen.findByRole('table', { name: 'Holidays' });
+    expect(bodyRows()).toEqual([
+      ['24 Dec 2026', 'Christmas Eve', 'Optional'],
+      ['25 Dec 2026', 'Christmas', 'Public'],
+    ]);
+  });
+
+  it('explains the two kinds: public is left out of a leave, optional is not and shows on the calendar', async () => {
+    renderWithProviders(<HolidaysTable />);
+    await screen.findByRole('table', { name: 'Holidays' });
+    expect(
+      screen.getByText(/a public holiday is a day everyone is off/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/an optional holiday is one people may take/i)
+    ).toBeInTheDocument();
+  });
+
+  it('adds an optional holiday: the kind is chosen in the dialog, public to begin with', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    renderWithProviders(<HolidaysTable />);
+    await user.click(
+      await screen.findByRole('button', { name: 'Add holiday' })
+    );
+    const kind = screen.getByLabelText('Kind');
+    expect(kind).toHaveValue('public');
+    expect(
+      within(kind)
+        .getAllByRole('option')
+        .map((option) => option.textContent)
+    ).toEqual(['Public', 'Optional']);
+    await user.type(screen.getByLabelText('Date'), '2026-03-04');
+    await user.type(screen.getByLabelText('Name'), 'Holi');
+    await user.selectOptions(kind, 'Optional');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(coreApi.post).toHaveBeenCalledWith('/holidays', {
+        holidayDate: '2026-03-04',
+        name: 'Holi',
+        holidayType: 'optional',
+      })
+    );
+  });
+
+  it('opens an optional holiday on its kind, and can make it public', async () => {
+    serve([optionalHolidayRow]);
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    renderWithProviders(<HolidaysTable />);
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Edit Christmas Eve, 24 Dec 2026',
+      })
+    );
+    expect(screen.getByLabelText('Kind')).toHaveValue('optional');
+    await user.selectOptions(screen.getByLabelText('Kind'), 'Public');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(coreApi.patch).toHaveBeenCalledWith(
+        '/holidays/4',
+        expect.objectContaining({ holidayType: 'public' })
+      )
     );
   });
 });

@@ -4,7 +4,11 @@ import { AxiosError } from 'axios';
 import { coreApi } from '@/lib/core-api';
 import { localToday } from '@/lib/format';
 import { configEnvelope, configRow } from '@/test/fixtures/config';
-import { holidayRows, holidaysEnvelope } from '@/test/fixtures/holidays';
+import {
+  holidayRows,
+  holidaysEnvelope,
+  optionalHolidayRow,
+} from '@/test/fixtures/holidays';
 import {
   leaveRows,
   leavesEnvelope,
@@ -14,6 +18,7 @@ import {
 import { projectRows, projectsEnvelope } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
 import { monthLabel } from './calendar';
+import { HOLIDAY_COLOURS } from './holiday-colours';
 import { OTHER_COLOUR, PROJECT_COLOURS } from './project-colours';
 import { LeaveCalendar } from './leave-calendar';
 
@@ -460,6 +465,74 @@ describe('LeaveCalendar: the projects at its right', () => {
     await grid();
     expect(
       screen.getByText(/the bar and code on each name are the project/i)
+    ).toBeInTheDocument();
+  });
+});
+
+describe('LeaveCalendar: public and optional holidays', () => {
+  const boxingDay = {
+    ...holidayRows[1],
+    id: 70,
+    holidayDate: '2026-12-26',
+    name: 'Boxing Day',
+  };
+
+  const serveHolidays = (holidays: unknown[]) =>
+    vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
+      if (path === '/leaves') return { data: leavesEnvelope(DECEMBER) };
+      if (path === '/holidays') return { data: holidaysEnvelope(holidays) };
+      if (path === '/projects') return { data: projectsEnvelope() };
+      if (path === '/config') return { data: configEnvelope(configRow) };
+      throw new Error(`unexpected GET ${path}`);
+    }) as never);
+
+  const dayBox = async (name: string | RegExp) => {
+    const table = await grid();
+    return (await table.findByText(name)).closest('td') as HTMLElement;
+  };
+
+  it('fills the whole box of a public holiday in a soft orange', async () => {
+    serveHolidays([holidayRows[1], optionalHolidayRow]);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    expect(await dayBox('Christmas')).toHaveStyle({
+      backgroundColor: HOLIDAY_COLOURS.public,
+    });
+  });
+
+  it('fills the box of an optional holiday in another tint, and says in words that it is optional', async () => {
+    serveHolidays([holidayRows[1], optionalHolidayRow]);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const box = await dayBox('Christmas Eve');
+    expect(box).toHaveStyle({ backgroundColor: HOLIDAY_COLOURS.optional });
+    expect(within(box).getByText('optional')).toBeInTheDocument();
+  });
+
+  it('keeps the tint on a holiday that falls on a weekend, over the shading of a day not worked', async () => {
+    serveHolidays([boxingDay]);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const box = await dayBox('Boxing Day');
+    expect(box).toHaveStyle({ backgroundColor: HOLIDAY_COLOURS.public });
+    expect(within(box).getByText('Not a working day')).toBeInTheDocument();
+  });
+
+  it('tints no other day, and no day when there is no holiday', async () => {
+    serveHolidays([holidayRows[1]]);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    await table.findByText('Christmas');
+    const tinted = [...table.getAllByRole('cell')].filter(
+      (cell) => (cell as HTMLElement).style.backgroundColor !== ''
+    );
+    expect(tinted).toHaveLength(1);
+  });
+
+  it('says in its key what the two tints are', async () => {
+    serveHolidays([]);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    await grid();
+    expect(screen.getByText('Public holiday')).toBeInTheDocument();
+    expect(
+      screen.getByText('Optional holiday: people may be away')
     ).toBeInTheDocument();
   });
 });

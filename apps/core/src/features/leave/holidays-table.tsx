@@ -18,7 +18,7 @@ import { usePagedRows } from '@/hooks/use-paged-rows';
 import { formatDate } from '@/lib/format';
 import { useDeleteHoliday, useHolidays } from './holiday-api';
 import { HolidayFormDialog } from './holiday-form-dialog';
-import type { HolidayRow } from './holiday-schema';
+import { holidayTypeLabel, type HolidayRow } from './holiday-schema';
 
 /**
  * The days the company is closed, by date. A leave leaves them out when it counts its working days. Holidays are
@@ -40,9 +40,12 @@ export function HolidaysTable() {
     <>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <p className="max-w-prose text-body">
-          A leave leaves the days below out when it counts its working days.
-          Adding or deleting a holiday does not change the days of a leave
-          already saved: edit the leave to count it again.
+          A public holiday is a day everyone is off: a leave leaves it out when
+          it counts its working days. An optional holiday is one people may
+          take: it is not left out, and the calendar shows it so a project
+          manager can expect people to be away. Adding or deleting a holiday
+          does not change the days of a leave already saved: edit the leave to
+          count it again.
         </p>
         <Button
           id="add-holiday"
@@ -73,6 +76,7 @@ export function HolidaysTable() {
               <TableRow>
                 <TableHead>Date</TableHead>
                 <TableHead>Name</TableHead>
+                <TableHead>Kind</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -85,6 +89,7 @@ export function HolidaysTable() {
                   <TableCell className="font-semibold">
                     {holiday.name}
                   </TableCell>
+                  <TableCell>{holidayTypeLabel(holiday.holidayType)}</TableCell>
                   <TableCell className="whitespace-nowrap text-right">
                     <IconButton
                       label={`Edit ${rowName(holiday)}`}
