@@ -10,6 +10,7 @@ export const leaveTypeSchema = z.enum([
   'earned',
   'unpaid',
   'other',
+  'wfh',
 ]);
 
 export type LeaveType = z.infer<typeof leaveTypeSchema>;
@@ -20,6 +21,7 @@ const LEAVE_TYPE_LABELS: Record<LeaveType, string> = {
   earned: 'Earned',
   unpaid: 'Unpaid',
   other: 'Other',
+  wfh: 'Work from home',
 };
 
 /** The types a leave can be, in the order the form offers them. */
@@ -28,10 +30,57 @@ export const LEAVE_TYPES = leaveTypeSchema.options.map((value) => ({
   label: LEAVE_TYPE_LABELS[value],
 }));
 
+/** Where a leave stands: a request waits as pending, and an admin approves or rejects it; an approved one can be cancelled. */
+export const leaveStatusSchema = z.enum([
+  'pending',
+  'approved',
+  'rejected',
+  'cancelled',
+]);
+
+export type LeaveStatus = z.infer<typeof leaveStatusSchema>;
+
+const LEAVE_STATUS_LABELS: Record<LeaveStatus, string> = {
+  pending: 'Pending',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  cancelled: 'Cancelled',
+};
+
+/** The statuses, in the order the filter offers them. */
+export const LEAVE_STATUSES = leaveStatusSchema.options.map((value) => ({
+  value,
+  label: LEAVE_STATUS_LABELS[value],
+}));
+
+export const leaveStatusLabel = (status: LeaveStatus) =>
+  LEAVE_STATUS_LABELS[status];
+
+/** How much of its day a leave takes: all of it, or the first or the second half of a single day. */
+export const dayPartSchema = z.enum(['full', 'first_half', 'second_half']);
+
+export type DayPart = z.infer<typeof dayPartSchema>;
+
+const DAY_PART_LABELS: Record<DayPart, string> = {
+  full: 'Whole day',
+  first_half: 'First half',
+  second_half: 'Second half',
+};
+
+/** The parts of a day, in the order the form offers them. */
+export const DAY_PARTS = dayPartSchema.options.map((value) => ({
+  value,
+  label: DAY_PART_LABELS[value],
+}));
+
+const namedRefSchema = z.object({ id: z.number().int(), name: z.string() });
+
 // Only what the pages use. The service also sends `status` and the created, updated and deleted dates; unknown keys
 // are dropped. A leave is a type and a first and a last day, both counted: one day has the same date in both. A reason
 // saved without text comes back null, which the pages treat as empty. The dates are checked as real days, which is
-// also what lets them be compared as text. A deleted person's leaves are gone.
+// also what lets them be compared as text. A deleted person's leaves are gone. `days` is the working days it takes,
+// counted by the service (weekends and holidays left out, 0.5 for a half day); the project reads even once it has been
+// deleted; `decidedBy` and `decidedDate` are empty while the leave is pending.
 export const leaveRowSchema = z.object({
   id: z.number().int(),
   personId: z.number().int(),
@@ -40,6 +89,13 @@ export const leaveRowSchema = z.object({
   endDate: z.iso.date(),
   leaveType: leaveTypeSchema,
   reason: z.string().nullable().transform(nullToEmpty),
+  leaveStatus: leaveStatusSchema,
+  dayPart: dayPartSchema,
+  days: z.number(),
+  projectId: z.number().int().nullable(),
+  project: namedRefSchema.nullable(),
+  decidedBy: namedRefSchema.nullable(),
+  decidedDate: z.string().nullable(),
 });
 
 export const leaveRowsSchema = z.array(leaveRowSchema);
@@ -56,7 +112,7 @@ export function leaveDates({
     : `${formatDate(startDate)} to ${formatDate(endDate)}`;
 }
 
-/** The register's search: the text is in the person's name, the type (its label, or the word the service uses) or the reason. */
+/** The register's search: the text is in the person's name, the type (its label, or the word the service uses), the status label, the project or the reason. */
 export function leaveMatches(row: LeaveRow, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
@@ -64,6 +120,8 @@ export function leaveMatches(row: LeaveRow, query: string): boolean {
     row.person.name,
     LEAVE_TYPE_LABELS[row.leaveType],
     row.leaveType,
+    LEAVE_STATUS_LABELS[row.leaveStatus],
+    row.project?.name ?? '',
     row.reason,
   ].some((text) => text.toLowerCase().includes(needle));
 }
@@ -79,8 +137,16 @@ export const leaveFormSchema = z
         (value) => leaveTypeSchema.safeParse(value).success,
         'Choose a type'
       ),
+    dayPart: z
+      .string()
+      .refine(
+        (value) => dayPartSchema.safeParse(value).success,
+        'Choose the part of the day'
+      ),
     startDate: z.string().min(1, 'First day is required'),
     endDate: z.string().min(1, 'Last day is required'),
+    // '' is no project.
+    projectId: z.string(),
     reason: z.string().trim(),
   })
   .superRefine((values, context) => {
@@ -95,6 +161,19 @@ export const leaveFormSchema = z
         message: 'The last day must not be before the first',
       });
     }
+    if (
+      values.dayPart !== 'full' &&
+      dayPartSchema.safeParse(values.dayPart).success &&
+      values.startDate !== '' &&
+      values.endDate !== '' &&
+      values.startDate !== values.endDate
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['dayPart'],
+        message: 'A half day is a single day',
+      });
+    }
   });
 
 export type LeaveFormValues = z.infer<typeof leaveFormSchema>;
@@ -105,8 +184,10 @@ export function toLeaveFormValues(row?: LeaveRow): LeaveFormValues {
     return {
       personId: '',
       leaveType: '',
+      dayPart: 'full',
       startDate: '',
       endDate: '',
+      projectId: '',
       reason: '',
     };
   return {
@@ -114,6 +195,8 @@ export function toLeaveFormValues(row?: LeaveRow): LeaveFormValues {
     leaveType: row.leaveType,
     startDate: row.startDate,
     endDate: row.endDate,
+    dayPart: row.dayPart,
+    projectId: row.projectId === null ? '' : String(row.projectId),
     reason: row.reason,
   };
 }
@@ -123,17 +206,22 @@ export interface LeaveBody {
   startDate: string;
   endDate: string;
   leaveType: LeaveType;
+  dayPart: DayPart;
+  /** No project goes as null, which clears the project of a leave being edited. */
+  projectId: number | null;
   /** Empty goes as null, which clears the reason of a leave being edited. */
   reason: string | null;
 }
 
-/** Call it once `leaveFormSchema` has passed: the type is then one of the five. */
+/** Call it once `leaveFormSchema` has passed: the type and the part of the day are then ones the service knows. */
 export function toLeaveBody(values: LeaveFormValues): LeaveBody {
   return {
     personId: Number(values.personId),
     startDate: values.startDate,
     endDate: values.endDate,
     leaveType: values.leaveType as LeaveType,
+    dayPart: values.dayPart as DayPart,
+    projectId: values.projectId === '' ? null : Number(values.projectId),
     reason: orNull(values.reason),
   };
 }

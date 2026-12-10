@@ -237,6 +237,8 @@ describe('LeaveTable: adding, editing and deleting', () => {
       startDate: '2026-11-02',
       endDate: '2026-11-06',
       leaveType: 'earned',
+      dayPart: 'full',
+      projectId: null,
       reason: null,
     });
   });
@@ -299,6 +301,7 @@ describe('LeaveTable: adding, editing and deleting', () => {
       startDate: '2026-03-12',
       endDate: '2026-03-15',
       leaveType: 'casual',
+      dayPart: 'full',
       reason: 'Family wedding',
     });
   });

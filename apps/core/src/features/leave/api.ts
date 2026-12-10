@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { coreApi, statusOf, unwrap } from '@/lib/core-api';
-import { leaveRowsSchema, type LeaveBody } from './schema';
+import { LEAVE_BALANCES } from './balance';
+import { leaveRowsSchema, type LeaveBody, type LeaveStatus } from './schema';
 
 // Every list sits under this prefix, so a write refreshes them all: the register reads every leave, and a person's page
 // reads only theirs. The people page marks this key stale too (features/people/api.ts).
@@ -8,11 +9,17 @@ const LEAVES = ['leaves'] as const;
 
 export interface LeaveFilter {
   personId?: number;
+  projectId?: number;
+  leaveStatus?: LeaveStatus;
+  /** A window: the leaves that overlap it, both days included. `YYYY-MM-DD`. */
+  from?: string;
+  to?: string;
 }
 
 /**
- * The leaves, newest first as the service sends them: all of them for the register, or only one person's. The service
- * filters, so a person's page never loads everyone else's.
+ * The leaves, newest first as the service sends them: all of them for the register, or only one person's, one
+ * project's, one status's, or the ones in a window (the calendar's month). The service filters, so a page never loads
+ * what it does not show.
  */
 export function useLeaves(filter?: LeaveFilter) {
   return useQuery({
@@ -25,9 +32,14 @@ export function useLeaves(filter?: LeaveFilter) {
   });
 }
 
+// A leave changes the days taken, so every balance is stale as well.
 function useRefreshLeaves() {
   const client = useQueryClient();
-  return () => client.invalidateQueries({ queryKey: LEAVES });
+  return () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: LEAVES }),
+      client.invalidateQueries({ queryKey: LEAVE_BALANCES }),
+    ]);
 }
 
 /**
@@ -39,14 +51,29 @@ function useRefreshLeaves() {
 export function useSaveLeave() {
   const refresh = useRefreshLeaves();
   return useMutation({
-    mutationFn: async ({ id, body }: { id?: number; body: LeaveBody }) => {
+    mutationFn: async ({
+      id,
+      body,
+      keepProject,
+    }: {
+      id?: number;
+      body: LeaveBody;
+      /**
+       * An edit that leaves the project as it was does not send it: the service refuses a project that is deleted,
+       * so naming one again would stop a leave that was made against it from being edited at all.
+       */
+      keepProject?: boolean;
+    }) => {
       if (id === undefined) await coreApi.post('/leaves', body);
       else {
-        const { startDate, endDate, leaveType, reason } = body;
+        const { startDate, endDate, leaveType, dayPart, projectId, reason } =
+          body;
         await coreApi.patch(`/leaves/${id}`, {
           startDate,
           endDate,
           leaveType,
+          dayPart,
+          ...(keepProject ? {} : { projectId }),
           reason,
         });
       }
@@ -65,6 +92,23 @@ export function useDeleteLeave() {
       } catch (error) {
         if (statusOf(error) !== 404) throw error;
       }
+    },
+    onSuccess: refresh,
+  });
+}
+
+export type LeaveAction = 'approve' | 'reject' | 'cancel';
+
+/**
+ * Approves or rejects a pending leave, or cancels a pending or approved one. The answer is not read, as with a save:
+ * once the service has recorded the decision, a schema mismatch must not look like a failure. A second click on a leave
+ * already decided is a 409 with the service's own words, which the page shows.
+ */
+export function useLeaveAction() {
+  const refresh = useRefreshLeaves();
+  return useMutation({
+    mutationFn: async ({ id, action }: { id: number; action: LeaveAction }) => {
+      await coreApi.post(`/leaves/${id}/${action}`);
     },
     onSuccess: refresh,
   });

@@ -100,7 +100,7 @@ describe('LeaveFormDialog: adding', () => {
     ]);
   });
 
-  it('offers the five types after a prompt to choose one', () => {
+  it('offers the six types after a prompt to choose one', () => {
     openDialog();
     expect(optionNames(screen.getByLabelText('Type'))).toEqual([
       'Choose…',
@@ -109,6 +109,7 @@ describe('LeaveFormDialog: adding', () => {
       'Earned',
       'Unpaid',
       'Other',
+      'Work from home',
     ]);
   });
 
@@ -134,6 +135,8 @@ describe('LeaveFormDialog: adding', () => {
       startDate: '2026-11-02',
       endDate: '2026-11-06',
       leaveType: 'earned',
+      dayPart: 'full',
+      projectId: null,
       reason: null,
     });
   });
@@ -351,6 +354,7 @@ describe('LeaveFormDialog: editing', () => {
       startDate: '2026-03-12',
       endDate: '2026-03-16',
       leaveType: 'sick',
+      dayPart: 'full',
       reason: 'Flu',
     });
   });
@@ -365,6 +369,7 @@ describe('LeaveFormDialog: editing', () => {
       startDate: '2026-03-12',
       endDate: '2026-03-14',
       leaveType: 'casual',
+      dayPart: 'full',
       reason: 'Family wedding',
     });
   });

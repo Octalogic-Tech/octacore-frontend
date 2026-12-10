@@ -14,7 +14,7 @@ import {
   leaveRows,
   leavesEnvelope,
 } from '@/test/fixtures/leaves';
-import { useDeleteLeave, useLeaves, useSaveLeave } from './api';
+import { useDeleteLeave, useLeaveAction, useLeaves, useSaveLeave } from './api';
 
 const originalAdapter = coreApi.defaults.adapter;
 
@@ -123,12 +123,77 @@ describe('useLeaves', () => {
   });
 });
 
+describe('useLeaves, filtered', () => {
+  it('passes the project, the status and the window to the service, which does the filtering', async () => {
+    const adapter = serve({ status: 200, data: leavesEnvelope([]) });
+    const filter = {
+      projectId: 4,
+      leaveStatus: 'pending' as const,
+      from: '2026-12-01',
+      to: '2026-12-31',
+    };
+    const { result } = setup(() => useLeaves(filter));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(adapter.calls[0].params).toEqual(filter);
+  });
+});
+
+describe('useLeaveAction', () => {
+  it.each(['approve', 'reject', 'cancel'] as const)(
+    'POSTs /leaves/{id}/%s with no body',
+    async (action) => {
+      const adapter = serve({ status: 200, data: leaveEnvelope() });
+      const { result } = setup(() => useLeaveAction());
+      await act(() => result.current.mutateAsync({ id: 7, action }));
+      expect(adapter.calls).toHaveLength(1);
+      expect(adapter.calls[0]).toMatchObject({
+        method: 'post',
+        url: `/leaves/7/${action}`,
+      });
+      expect(adapter.calls[0].data).toBeUndefined();
+    }
+  );
+
+  it('refreshes every leave list and the balances, which an approval changes', async () => {
+    serve({ status: 200, data: leaveEnvelope() });
+    const { client, result } = setup(() => useLeaveAction());
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await act(() => result.current.mutateAsync({ id: 7, action: 'approve' }));
+    const keys = invalidate.mock.calls.map((call) => call[0]?.queryKey);
+    expect(keys).toContainEqual(['leaves']);
+    expect(keys).toContainEqual(['leave-balances']);
+  });
+
+  it('does not read the answer, so one it does not know cannot look like a failed decision', async () => {
+    serve({ status: 200, data: { surprise: true } });
+    const { result } = setup(() => useLeaveAction());
+    await act(() => result.current.mutateAsync({ id: 7, action: 'reject' }));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  });
+
+  it('fails when the service refuses, so the page can show its message', async () => {
+    serve({
+      status: 409,
+      data: {
+        statusCode: 409,
+        message: 'Only a pending leave can be approved',
+      },
+    });
+    const { result } = setup(() => useLeaveAction());
+    await expect(
+      act(() => result.current.mutateAsync({ id: 7, action: 'approve' }))
+    ).rejects.toMatchObject({ response: { status: 409 } });
+  });
+});
+
 describe('useSaveLeave', () => {
   const body = {
     personId: 1,
     startDate: '2026-03-12',
     endDate: '2026-03-14',
     leaveType: 'casual' as const,
+    dayPart: 'full' as const,
+    projectId: null,
     reason: null,
   };
 
@@ -162,8 +227,23 @@ describe('useSaveLeave', () => {
       startDate: '2026-03-12',
       endDate: '2026-03-14',
       leaveType: 'sick',
+      dayPart: 'full',
+      projectId: null,
       reason: 'Flu',
     });
+  });
+
+  it('leaves the project out of a PATCH when it is unchanged, so a leave of a deleted project can still be edited', async () => {
+    const adapter = serve({ status: 200, data: leaveEnvelope() });
+    const { result } = setup(() => useSaveLeave());
+    await act(() =>
+      result.current.mutateAsync({
+        id: 3,
+        body: { ...body, projectId: 4 },
+        keepProject: true,
+      })
+    );
+    expect(sentBody(adapter)).not.toHaveProperty('projectId');
   });
 
   it('sends a null reason on a PATCH, so an emptied reason is cleared', async () => {

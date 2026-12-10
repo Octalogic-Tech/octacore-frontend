@@ -79,7 +79,13 @@ export function LeaveFormDialog({
   const submit = handleSubmit(async (values) => {
     setFailure(null);
     try {
-      await save.mutateAsync({ id: leave?.id, body: toLeaveBody(values) });
+      const body = toLeaveBody(values);
+      await save.mutateAsync({
+        id: leave?.id,
+        body,
+        // An unchanged project is not sent: the service refuses one that was deleted since.
+        keepProject: leave !== undefined && body.projectId === leave.projectId,
+      });
     } catch (error) {
       if (leave !== undefined && statusOf(error) === 404) {
         // Saving again would repeat an edit that cannot succeed once the leave is gone.
