@@ -105,20 +105,21 @@ describe('LeavePage', () => {
     ).toBeInTheDocument();
   });
 
-  it('has a Calendar tab that shows a month of leave', async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<LeavePage />);
-    await user.click(screen.getByRole('tab', { name: 'Calendar' }));
+  it('has no Calendar tab: the calendar is a page of its own, and an old tab address falls back to Requests', async () => {
+    renderWithProviders(<LeavePage />, { route: '/?tab=calendar' });
     expect(
-      await screen.findByRole('table', { name: /leave calendar/i })
+      screen.queryByRole('tab', { name: 'Calendar' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('tab', { name: 'Requests', selected: true })
     ).toBeInTheDocument();
+    await screen.findByRole('table', { name: 'Leave' });
   });
 
-  it('puts the tabs in the order Requests, Calendar, Balances, Holidays', () => {
+  it('puts the tabs in the order Requests, Balances, Holidays', () => {
     renderWithProviders(<LeavePage />);
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
       'Requests',
-      'Calendar',
       'Balances',
       'Holidays',
     ]);
