@@ -198,7 +198,7 @@ A label and a square arm cell, 52px tall; one primary per screen. Hover and keyb
 
 ### Navigation
 
-Logo, then groups of text links (Work, Resources, Finance, Reference data, and for admins Admin and Planned). Group names are Small, uppercase and tracked, in Mist. The current page is white with a teal arm and `aria-current="page"`; other links are Mist with a Mist arm that lengthens and turns teal on hover.
+Logo, then groups of text links (Work, Resources, Finance, Reference data, and for admins Admin and Planned). Group names are Small, uppercase and tracked, in Mist. The current page is white with a teal arm and `aria-current="page"`; other links are Mist with a Mist arm that lengthens and turns teal on hover. Each group name is a 44px button with a drawn chevron that shows or hides its links; only the current page's group starts open, and moving into another group opens it.
 
 ### Account
 

@@ -60,6 +60,9 @@ describe('a page that throws while rendering', () => {
       await screen.findByText(/Something went wrong showing this page/)
     ).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Main' });
+    await user.click(
+      within(nav).getByRole('button', { name: 'Reference data' })
+    );
     await user.click(within(nav).getByRole('link', { name: 'Categories' }));
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Categories' })

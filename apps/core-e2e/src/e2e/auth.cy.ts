@@ -27,7 +27,7 @@ describe('sign-in', () => {
   it('adds a user and signs out', () => {
     cy.visit('/');
     cy.signIn('ada@example.com', E2E_PASSWORD);
-    cy.get(nav).contains('a', 'Users').click();
+    cy.navLink('Users').click();
     cy.contains('td', 'Ada Admin').should('be.visible');
 
     cy.contains('button', 'Add user').click();

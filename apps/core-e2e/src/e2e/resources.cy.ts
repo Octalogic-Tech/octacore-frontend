@@ -15,8 +15,6 @@ const api = Cypress.env('CORE_API_WRITE_URL') as string | undefined;
 const email = Cypress.env('CORE_API_TEST_EMAIL') as string | undefined;
 const password = Cypress.env('CORE_API_TEST_PASSWORD') as string | undefined;
 
-const nav = 'nav[aria-label="Main"]';
-
 /** Everything the spec adds is named with this, so a run that stopped half way can be cleaned up by the next. */
 const PREFIX = 'E2E Resources';
 const TECH = `${PREFIX} React`;
@@ -114,7 +112,7 @@ interface Named {
     };
 
     const openPerson = (name: string) => {
-      cy.get(nav).contains('a', 'People').click();
+      cy.navLink('People').click();
       cy.contains('h1', 'People');
       cy.contains('a', name).click();
       cy.contains('h1', name);
@@ -243,7 +241,7 @@ interface Named {
       addPerson(other, null);
       signIn();
 
-      cy.get(nav).contains('a', 'People').click();
+      cy.navLink('People').click();
       cy.location('pathname').should('eq', '/resources/people');
       cy.contains('button', 'Add person').click();
       cy.get('[role="dialog"]').within(() => {
@@ -332,7 +330,7 @@ interface Named {
       shoot('resources-person');
 
       // The board: the bench first, then the active projects by name, each head with its count and monthly cost.
-      cy.get(nav).contains('a', 'Allocation').click();
+      cy.navLink('Allocation').click();
       cy.contains('h1', 'Allocation');
       cy.get('main [role="group"] h2').then((heads) => {
         expect([...heads].map((head) => head.textContent)).to.deep.equal([
@@ -477,7 +475,7 @@ interface Named {
       cy.intercept('POST', '**/allocations/move').as('move');
       cy.intercept('POST', '**/allocations/remove').as('remove');
       signIn();
-      cy.get(nav).contains('a', 'Allocation').click();
+      cy.navLink('Allocation').click();
       cy.contains('h1', 'Allocation');
       cy.get(column(`col-${apolloId}`))
         .contains('1 card, ₹85,000.00 a month')
@@ -624,7 +622,7 @@ interface Named {
       cy.get('table[aria-label="Leave"] tbody tr').should('have.length', 1);
 
       // The register lists it, with the person's name.
-      cy.get(nav).contains('a', 'Leave').click();
+      cy.navLink('Leave').click();
       cy.contains('h1', 'Leave');
       cy.get('table[aria-label="Leave"] tbody tr').then((rows) => {
         expect(cellsOf(rows, 4)).to.deep.equal([
@@ -641,7 +639,7 @@ interface Named {
       cy.contains('No leave recorded for this person yet.').should(
         'be.visible'
       );
-      cy.get(nav).contains('a', 'Leave').click();
+      cy.navLink('Leave').click();
       cy.contains('No leave recorded yet.').should('be.visible');
     });
   }
