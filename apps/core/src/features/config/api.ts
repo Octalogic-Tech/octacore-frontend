@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { coreApi, unwrap } from '@/lib/core-api';
-import { configSchema, type ConfigFormValues } from './schema';
+import { configSchema, toConfigBody, type ConfigFormValues } from './schema';
 
 export const configKey = ['config'] as const;
 
@@ -20,7 +20,10 @@ export function useUpdateConfig() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (values: Partial<ConfigFormValues>) =>
-      unwrap((await coreApi.patch('/config', values)).data, configSchema),
+      unwrap(
+        (await coreApi.patch('/config', toConfigBody(values))).data,
+        configSchema
+      ),
     onSuccess: (saved) => client.setQueryData(configKey, saved),
   });
 }

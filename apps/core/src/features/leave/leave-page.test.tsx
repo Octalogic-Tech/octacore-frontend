@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { coreApi } from '@/lib/core-api';
+import { configEnvelope } from '@/test/fixtures/config';
 import { holidaysEnvelope } from '@/test/fixtures/holidays';
 import {
   balancesEnvelope,
@@ -24,6 +25,7 @@ beforeEach(() => {
     if (path === '/projects') return { data: projectsEnvelope() };
     if (path === '/holidays') return { data: holidaysEnvelope() };
     if (path === '/leaves/balances') return { data: balancesEnvelope() };
+    if (path === '/config') return { data: configEnvelope() };
     throw new Error(`unexpected GET ${path}`);
   }) as never);
 });
@@ -101,5 +103,24 @@ describe('LeavePage', () => {
     expect(
       await screen.findByRole('table', { name: 'Leave balances' })
     ).toBeInTheDocument();
+  });
+
+  it('has a Calendar tab that shows a month of leave', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LeavePage />);
+    await user.click(screen.getByRole('tab', { name: 'Calendar' }));
+    expect(
+      await screen.findByRole('table', { name: /leave calendar/i })
+    ).toBeInTheDocument();
+  });
+
+  it('puts the tabs in the order Requests, Calendar, Balances, Holidays', () => {
+    renderWithProviders(<LeavePage />);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Requests',
+      'Calendar',
+      'Balances',
+      'Holidays',
+    ]);
   });
 });
