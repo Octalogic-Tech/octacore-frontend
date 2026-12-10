@@ -57,6 +57,9 @@ const serve = (leaves: unknown[] = DECEMBER, projects?: unknown[]) =>
 const grid = async () =>
   within(await screen.findByRole('table', { name: /leave calendar/i }));
 
+/** What `grid()` answers: the queries of the calendar's table. */
+type Grid = Awaited<ReturnType<typeof grid>>;
+
 afterEach(() => {
   vi.resetAllMocks();
 });
@@ -655,7 +658,7 @@ describe('LeaveCalendar: public and optional holidays', () => {
 });
 
 describe('LeaveCalendar: day X of Y', () => {
-  const dayMarks = (table: ReturnType<typeof within>) =>
+  const dayMarks = (table: Grid) =>
     table.queryAllByText(/^Day \d+\/\d+$/).map((mark) => mark.textContent);
 
   it('numbers each day of a leave of several days, and leaves a half day alone', async () => {
@@ -737,7 +740,7 @@ describe('LeaveCalendar: today', () => {
     vi.useRealTimers();
   });
 
-  const todayBoxes = (table: ReturnType<typeof within>) =>
+  const todayBoxes = (table: Grid) =>
     table
       .getAllByRole('cell')
       .filter((cell) => cell.getAttribute('aria-current') === 'date');
