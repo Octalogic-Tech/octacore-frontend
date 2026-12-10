@@ -10,7 +10,7 @@ describe('expenses', () => {
   });
 
   it('keeps one Expenses page with three tabs, the Overview first', () => {
-    cy.get(nav).contains('a', 'Expenses').click();
+    cy.navLink('Expenses').click();
     cy.contains('h1', 'Expenses');
     cy.get('[role="tab"]').then((tabs) => {
       expect([...tabs].map((tab) => tab.textContent)).to.deep.equal([
@@ -30,7 +30,7 @@ describe('expenses', () => {
   });
 
   it('adds a recurring expense and finds its charges on the Overview', () => {
-    cy.get(nav).contains('a', 'Expenses').click();
+    cy.navLink('Expenses').click();
     cy.contains('[role="tab"]', 'Recurring').click();
     cy.location('search').should('eq', '?tab=recurring');
     cy.contains('No recurring expenses yet.').should('be.visible');
@@ -67,7 +67,7 @@ describe('expenses', () => {
   });
 
   it('moves between months on the Overview, keeping the month in the address', () => {
-    cy.get(nav).contains('a', 'Expenses').click();
+    cy.navLink('Expenses').click();
     cy.contains('button', 'Previous month').click();
     cy.location('search').should('match', /^\?month=\d{4}-\d{2}$/);
     cy.contains('button', 'This month').click();
@@ -86,7 +86,7 @@ describe('expenses', () => {
   });
 
   it('shows the new expense dialog with the United States chosen and a person to pick', () => {
-    cy.get(nav).contains('a', 'Expenses').click();
+    cy.navLink('Expenses').click();
     cy.contains('button', 'Add expense').click();
     cy.get('[role="dialog"]').within(() => {
       cy.get('#expense-country').should('have.value', '226');
@@ -112,7 +112,7 @@ describe('expenses', () => {
   });
 
   it('has no Currencies page: a country carries the currency', () => {
-    cy.get(nav).contains('a', 'Countries').should('be.visible');
+    cy.navLink('Countries').should('be.visible');
     cy.get(nav).contains('a', 'Currencies').should('not.exist');
   });
 });

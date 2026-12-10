@@ -77,7 +77,7 @@ describe('quotes', () => {
   });
 
   it('opens Quotes from the sidebar, in the Work group, with none yet', () => {
-    cy.get(nav).contains('a', 'Quotes').click();
+    cy.navLink('Quotes').click();
     cy.location('pathname').should('eq', '/quotes');
     cy.contains('h1', 'Quotes');
     cy.get(`${nav} a[aria-current="page"]`)
@@ -87,7 +87,7 @@ describe('quotes', () => {
   });
 
   it('builds a quote from two lines and a changed rate, saves it to its own address and finds it on the list', () => {
-    cy.get(nav).contains('a', 'Quotes').click();
+    cy.navLink('Quotes').click();
     fillNewQuote();
 
     cy.contains('button', 'Save').click();
@@ -125,7 +125,7 @@ describe('quotes', () => {
   });
 
   it('edits a saved quote and saves the change to the same address', () => {
-    cy.get(nav).contains('a', 'Quotes').click();
+    cy.navLink('Quotes').click();
     fillNewQuote();
     cy.contains('button', 'Save').click();
     cy.location('pathname').should('eq', `/quotes/${FIRST_QUOTE_ID}`);

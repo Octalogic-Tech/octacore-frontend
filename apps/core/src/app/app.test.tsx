@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { coreApi } from '@/lib/core-api';
 import { AuthTestProvider } from '@/test/auth';
 import { envelope, fakeAdapter } from '@/test/fake-adapter';
+import { openAllNavGroups } from '@/test/nav';
 import { quoteEnvelope, quoteRows } from '@/test/fixtures/quotes';
 import App from './app';
 
@@ -112,9 +113,10 @@ describe('App shell: the main area', () => {
 });
 
 describe('App shell', () => {
-  it('lists every page in five groups', () => {
+  it('lists every page in five groups', async () => {
     renderAt('/');
     const nav = screen.getByRole('navigation', { name: 'Main' });
+    await openAllNavGroups(nav);
     for (const label of [
       'Overview',
       'Clients',
@@ -170,9 +172,11 @@ describe('App shell', () => {
     );
   });
 
-  it('puts People, Allocation and Leave in the Resources group, not under Work', () => {
+  it('puts People, Allocation and Leave in the Resources group, not under Work', async () => {
+    const user = userEvent.setup();
     renderAt('/');
     const nav = screen.getByRole('navigation', { name: 'Main' });
+    await user.click(within(nav).getByRole('button', { name: 'Resources' }));
     const resources = within(
       within(nav).getByRole('list', { name: 'Resources' })
     );
@@ -454,6 +458,9 @@ describe('App shell', () => {
     renderAt('/');
     await user.click(screen.getByRole('button', { name: 'Open menu' }));
     const sheet = screen.getByRole('dialog', { name: 'Menu' });
+    await user.click(
+      within(sheet).getByRole('button', { name: 'Reference data' })
+    );
     await user.click(within(sheet).getByRole('link', { name: 'Categories' }));
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Categories' })

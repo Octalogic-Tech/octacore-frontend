@@ -1,3 +1,5 @@
+import { matchPath } from 'react-router-dom';
+
 export interface NavItem {
   label: string;
   to: string;
@@ -59,3 +61,16 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [{ label: 'Planned features', to: '/planned' }],
   },
 ];
+
+/** The label of the first group with a link to the page at `pathname`, matched the way `NavLink` marks a link current. */
+export function groupLabelForPath(
+  groups: NavGroup[],
+  pathname: string
+): string | undefined {
+  return groups.find((group) =>
+    group.items.some(
+      (item) =>
+        matchPath({ path: item.to, end: item.end ?? false }, pathname) !== null
+    )
+  )?.label;
+}

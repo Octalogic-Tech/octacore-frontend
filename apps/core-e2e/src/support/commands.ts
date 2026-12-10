@@ -5,6 +5,8 @@ declare global {
     interface Chainable {
       /** Fills in the login page and submits it. */
       signIn(email: string, password: string): Chainable<void>;
+      /** The sidebar link to a page: its group is opened first when it is closed, and the link is scrolled into view and checked to be visible. */
+      navLink(label: string): Chainable<JQuery<HTMLElement>>;
     }
   }
 }
@@ -13,6 +15,21 @@ Cypress.Commands.add('signIn', (email: string, password: string) => {
   cy.get('#login-email').type(email);
   cy.get('#login-password').type(password);
   cy.contains('button', 'Sign in').click();
+});
+
+const nav = 'nav[aria-label="Main"]';
+
+Cypress.Commands.add('navLink', (label: string) => {
+  cy.get(nav)
+    .contains('a', label)
+    .then(($link) => {
+      // The list's own `hidden` says the group is closed; "not visible" is not enough, as a scrolled sidebar clips open groups too.
+      const list = $link.closest('ul');
+      if (list.is('[hidden]')) {
+        cy.get(`${nav} button[aria-controls="${list.attr('id')}"]`).click();
+      }
+    });
+  return cy.get(nav).contains('a', label).scrollIntoView().should('be.visible');
 });
 
 export {};

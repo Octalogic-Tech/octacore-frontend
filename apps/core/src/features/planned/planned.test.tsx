@@ -191,10 +191,12 @@ describe('a planned page', () => {
 });
 
 describe('Planned in the sidebar', () => {
-  it('shows an admin one Planned link', () => {
+  it('shows an admin one Planned link', async () => {
+    const user = userEvent.setup();
     renderAt('/');
     const nav = screen.getByRole('navigation', { name: 'Main' });
     expect(within(nav).getByText('Planned')).toBeInTheDocument();
+    await user.click(within(nav).getByRole('button', { name: 'Planned' }));
     expect(
       within(nav).getByRole('link', { name: 'Planned features' })
     ).toHaveAttribute('href', '/planned');

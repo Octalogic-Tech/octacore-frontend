@@ -29,7 +29,7 @@ describe('core', () => {
       'Countries',
       'Overview',
     ]) {
-      cy.get(nav).contains('a', page).click();
+      cy.navLink(page).click();
       cy.contains('h1', page);
     }
   });
@@ -37,29 +37,25 @@ describe('core', () => {
   it('groups People, Allocation and Leave under Resources, and sends each to its own address', () => {
     // The group's name heads its links, between the Work and Finance groups.
     cy.get(nav).contains('Resources').should('be.visible');
-    cy.get(nav).contains('a', 'People').click();
+    cy.navLink('People').click();
     cy.location('pathname').should('eq', '/resources/people');
-    cy.get(nav).contains('a', 'Allocation').click();
+    cy.navLink('Allocation').click();
     cy.location('pathname').should('eq', '/resources/allocation');
-    cy.get(nav)
-      .contains('a', 'Allocation')
-      .should('have.attr', 'aria-current', 'page');
-    cy.get(nav).contains('a', 'Leave').click();
+    cy.navLink('Allocation').should('have.attr', 'aria-current', 'page');
+    cy.navLink('Leave').click();
     cy.location('pathname').should('eq', '/resources/leave');
-    cy.get(nav)
-      .contains('a', 'Leave')
-      .should('have.attr', 'aria-current', 'page');
+    cy.navLink('Leave').should('have.attr', 'aria-current', 'page');
   });
 
   it('marks only the current page', () => {
-    cy.get(nav).contains('a', 'Categories').click();
+    cy.navLink('Categories').click();
     cy.get(`${nav} a[aria-current="page"]`)
       .should('have.length', 1)
       .and('contain', 'Categories');
   });
 
   it('lists the clients with their primary contact', () => {
-    cy.get(nav).contains('a', 'Clients').click();
+    cy.navLink('Clients').click();
     cy.contains('td', 'Acme').should('be.visible');
     cy.contains('td', 'Ada Lovelace').should('be.visible');
     cy.contains('td', 'ada@example.com').should('be.visible');
@@ -67,7 +63,7 @@ describe('core', () => {
   });
 
   it('lists the people under Resources with their technologies and monthly salary in rupees and paise', () => {
-    cy.get(nav).contains('a', 'People').click();
+    cy.navLink('People').click();
     cy.location('pathname').should('eq', '/resources/people');
     cy.contains('h1', 'People');
     cy.contains('td', 'Asha Rao').should('be.visible');
@@ -85,7 +81,7 @@ describe('core', () => {
   });
 
   it('opens a person from the list: where they are now, their pay and technologies, their ledger and their leave', () => {
-    cy.get(nav).contains('a', 'People').click();
+    cy.navLink('People').click();
     cy.contains('a', 'Asha Rao').click();
     cy.location('pathname').should('eq', '/resources/people/1');
     cy.contains('h1', 'Asha Rao');
@@ -129,7 +125,7 @@ describe('core', () => {
   });
 
   it('puts everyone on the allocation board today: the bench first, then the active projects, each with its monthly cost', () => {
-    cy.get(nav).contains('a', 'Allocation').click();
+    cy.navLink('Allocation').click();
     cy.contains('h1', 'Allocation');
     cy.contains('[role="tab"]', 'Board').should(
       'have.attr',
@@ -215,7 +211,7 @@ describe('core', () => {
   });
 
   it('gives a person a second card, shares their salary between the two, moves one, and removes it', () => {
-    cy.get(nav).contains('a', 'Allocation').click();
+    cy.navLink('Allocation').click();
     cy.contains('h1', 'Allocation');
     const website = '[aria-labelledby="col-1-name"]';
     const mobileApp = '[aria-labelledby="col-2-name"]';
@@ -264,7 +260,7 @@ describe('core', () => {
   });
 
   it('lists every leave in the register and finds one by its reason', () => {
-    cy.get(nav).contains('a', 'Leave').click();
+    cy.navLink('Leave').click();
     cy.contains('h1', 'Leave');
     // Newest first, with the type, and a range or a single day.
     cy.get('table[aria-label="Leave"] tbody tr').then((rows) => {
@@ -286,7 +282,7 @@ describe('core', () => {
   });
 
   it('lists the projects and opens one with its resources and invoices', () => {
-    cy.get(nav).contains('a', 'Projects').click();
+    cy.navLink('Projects').click();
     cy.contains('td', 'Website').should('be.visible');
     cy.contains('td', 'Resource augmentation').should('be.visible');
     cy.contains('td', 'Legacy portal').should('be.visible');
@@ -370,7 +366,7 @@ describe('core', () => {
   });
 
   it('names a project’s billing country and says what a new invoice would be billed in', () => {
-    cy.get(nav).contains('a', 'Projects').click();
+    cy.navLink('Projects').click();
     cy.contains('a', 'Website').click();
     cy.contains('button', 'Edit project').click();
     cy.get('[role="dialog"]').within(() => {
@@ -400,7 +396,7 @@ describe('core', () => {
   });
 
   it('adds a category and deletes it through the confirmation', () => {
-    cy.get(nav).contains('a', 'Categories').click();
+    cy.navLink('Categories').click();
     cy.contains('button', 'Add category').click();
     cy.get('[role="dialog"]').within(() => {
       cy.get('#category-name').type('Data');
@@ -419,7 +415,7 @@ describe('core', () => {
   });
 
   it('lists the countries from the core service and finds one by calling code', () => {
-    cy.get(nav).contains('a', 'Countries').click();
+    cy.navLink('Countries').click();
     cy.contains('td', 'Afghanistan').should('be.visible');
     cy.get('#country-search').type('+44');
     cy.contains('td', 'United Kingdom').should('be.visible');
@@ -427,7 +423,7 @@ describe('core', () => {
   });
 
   it('shows each country’s currency and rate, shows only the active ones when asked, and syncs the rates', () => {
-    cy.get(nav).contains('a', 'Countries').click();
+    cy.navLink('Countries').click();
     cy.contains('h1', 'Countries');
     cy.contains('td', 'Afghanistan').should('be.visible');
     cy.get('#country-show').select('Active countries');
@@ -450,7 +446,7 @@ describe('core', () => {
   });
 
   it('lists the unpaid invoices, and the paid ones when asked', () => {
-    cy.get(nav).contains('a', 'Invoices').click();
+    cy.navLink('Invoices').click();
     cy.contains('h1', 'Invoices');
     cy.get('#invoices-status').should('have.value', 'active');
     cy.contains('td', 'INV-002').should('be.visible');
@@ -470,7 +466,7 @@ describe('core', () => {
   });
 
   it('exports the filtered invoices as a CSV file', () => {
-    cy.get(nav).contains('a', 'Invoices').click();
+    cy.navLink('Invoices').click();
     cy.contains('button', 'Export CSV').click();
     cy.readFile(`${Cypress.config('downloadsFolder')}/invoices.csv`)
       .should(
