@@ -147,7 +147,7 @@ describe('leaveRowSchema, a request and a refusal', () => {
       dayPart: 'first_half',
       days: 0.5,
       projectId: 1,
-      project: { id: 1, name: 'Apollo' },
+      project: { id: 1, name: 'Website' },
       decidedBy: null,
       decidedDate: null,
     });
@@ -192,7 +192,7 @@ describe('leaveMatches', () => {
   it('finds a leave by its status label and by its project', () => {
     const [pending] = leaveRowsSchema.parse([pendingLeaveRow]);
     expect(leaveMatches(pending, 'pend')).toBe(true);
-    expect(leaveMatches(pending, 'apollo')).toBe(true);
+    expect(leaveMatches(pending, 'website')).toBe(true);
     expect(leaveMatches(adaWedding, 'pending')).toBe(false);
   });
 

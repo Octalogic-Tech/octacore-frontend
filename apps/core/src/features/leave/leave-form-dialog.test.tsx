@@ -2,8 +2,13 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError } from 'axios';
 import { coreApi } from '@/lib/core-api';
-import { leaveEnvelope, leaveRows } from '@/test/fixtures/leaves';
+import {
+  leaveEnvelope,
+  leaveRows,
+  pendingLeaveRow,
+} from '@/test/fixtures/leaves';
 import { peopleEnvelope } from '@/test/fixtures/people';
+import { projectRows, projectsEnvelope } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
 import { LeaveFormDialog } from './leave-form-dialog';
 import { leaveRowsSchema, type LeaveRow } from './schema';
@@ -37,6 +42,7 @@ const serve = ({ people }: { people?: 'fail' | unknown } = {}) =>
       if (people === 'fail') throw new Error('down');
       return { data: people ?? peopleEnvelope() };
     }
+    if (path === '/projects') return { data: projectsEnvelope() };
     throw new Error(`unexpected GET ${path}`);
   }) as never);
 
@@ -413,5 +419,132 @@ describe('LeaveFormDialog: editing', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(coreApi.patch).not.toHaveBeenCalled();
+  });
+});
+
+describe('LeaveFormDialog: the part of the day and the project', () => {
+  const projectNames = projectRows
+    .map((project) => project.name)
+    .sort((a, b) => a.localeCompare(b));
+
+  it('offers the three parts of a day, a whole day first and chosen', async () => {
+    openDialog();
+    expect(optionNames(screen.getByLabelText('Part of the day'))).toEqual([
+      'Whole day',
+      'First half',
+      'Second half',
+    ]);
+    expect(screen.getByLabelText('Part of the day')).toHaveValue('full');
+    await screen.findByRole('option', { name: 'Ada Lovelace' });
+  });
+
+  it('offers every project, A to Z, after None, with none chosen', async () => {
+    openDialog();
+    await screen.findByRole('option', { name: projectNames[0] });
+    expect(optionNames(screen.getByLabelText('Project'))).toEqual([
+      'None',
+      ...projectNames,
+    ]);
+    expect(screen.getByLabelText('Project')).toHaveValue('');
+  });
+
+  it('makes a half day a single day: the last day follows the first and cannot be typed', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog({ personId: 2 });
+    await user.selectOptions(screen.getByLabelText('Type'), 'Casual');
+    await user.selectOptions(
+      screen.getByLabelText('Part of the day'),
+      'First half'
+    );
+    await user.type(screen.getByLabelText('First day'), '2026-11-02');
+    expect(screen.getByLabelText('Last day')).toHaveValue('2026-11-02');
+    expect(screen.getByLabelText('Last day')).toHaveAttribute('readonly');
+    expect(screen.getByText('A half day is a single day.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.post).toHaveBeenCalledWith('/leaves', {
+      personId: 2,
+      startDate: '2026-11-02',
+      endDate: '2026-11-02',
+      leaveType: 'casual',
+      dayPart: 'first_half',
+      projectId: null,
+      reason: null,
+    });
+  });
+
+  it('lets the last day be typed again once it is a whole day', async () => {
+    const user = userEvent.setup();
+    openDialog({ personId: 2 });
+    await user.selectOptions(
+      screen.getByLabelText('Part of the day'),
+      'Second half'
+    );
+    await user.selectOptions(
+      screen.getByLabelText('Part of the day'),
+      'Whole day'
+    );
+    expect(screen.getByLabelText('Last day')).not.toHaveAttribute('readonly');
+  });
+
+  it('posts the project as a number', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog({ personId: 2 });
+    await screen.findByRole('option', { name: projectNames[0] });
+    await fill(user);
+    await user.selectOptions(screen.getByLabelText('Project'), projectNames[0]);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    const posted = vi.mocked(coreApi.post).mock.calls[0][1] as {
+      projectId: number;
+    };
+    expect(typeof posted.projectId).toBe('number');
+  });
+
+  it('opens a pending half day on its part and its project', async () => {
+    openDialog({ leave: leaveRowsSchema.parse([pendingLeaveRow])[0] });
+    await screen.findByRole('option', { name: projectNames[0] });
+    expect(screen.getByLabelText('Part of the day')).toHaveValue('first_half');
+    expect(screen.getByLabelText('Project')).toHaveValue('1');
+    expect(screen.getByLabelText('Last day')).toHaveAttribute('readonly');
+  });
+
+  it('keeps the name of a project that was deleted, and does not send it again when it is unchanged', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    const leave = leaveRowsSchema.parse([
+      {
+        ...pendingLeaveRow,
+        projectId: 99,
+        project: { id: 99, name: 'Old site' },
+      },
+    ])[0];
+    openDialog({ leave });
+    expect(
+      await screen.findByRole('option', { name: 'Old site' })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Project')).toHaveValue('99');
+    await user.type(screen.getByLabelText('Reason'), ' please');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    const sent = vi.mocked(coreApi.patch).mock.calls[0][1] as object;
+    expect(sent).not.toHaveProperty('projectId');
+    expect(sent).toHaveProperty('reason', 'Dentist please');
+  });
+
+  it('sends the project on an edit that changed it, and null when it is cleared', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog({ leave: leaveRowsSchema.parse([pendingLeaveRow])[0] });
+    await screen.findByRole('option', { name: projectNames[0] });
+    await user.selectOptions(screen.getByLabelText('Project'), 'None');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(vi.mocked(coreApi.patch).mock.calls[0][1]).toHaveProperty(
+      'projectId',
+      null
+    );
   });
 });

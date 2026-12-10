@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { coreApi } from '@/lib/core-api';
 import { leaveRows, leavesEnvelope } from '@/test/fixtures/leaves';
 import { peopleEnvelope } from '@/test/fixtures/people';
+import { projectsEnvelope } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
 import { LeavePage } from './leave-page';
 
@@ -15,6 +16,7 @@ beforeEach(() => {
   vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
     if (path === '/leaves') return { data: leavesEnvelope() };
     if (path === '/people') return { data: peopleEnvelope() };
+    if (path === '/projects') return { data: projectsEnvelope() };
     throw new Error(`unexpected GET ${path}`);
   }) as never);
 });
@@ -47,5 +49,22 @@ describe('LeavePage', () => {
     expect(
       screen.getByRole('dialog', { name: 'New leave' })
     ).toBeInTheDocument();
+  });
+
+  it('has a Requests tab, selected, in a labelled list of the page’s sections', async () => {
+    renderWithProviders(<LeavePage />);
+    const list = screen.getByRole('tablist', { name: 'Leave sections' });
+    expect(
+      within(list).getByRole('tab', { name: 'Requests', selected: true })
+    ).toBeInTheDocument();
+    await screen.findByRole('table', { name: 'Leave' });
+  });
+
+  it('falls back to Requests for a tab it does not know', async () => {
+    renderWithProviders(<LeavePage />, { route: '/?tab=nonsense' });
+    expect(
+      screen.getByRole('tab', { name: 'Requests', selected: true })
+    ).toBeInTheDocument();
+    await screen.findByRole('table', { name: 'Leave' });
   });
 });

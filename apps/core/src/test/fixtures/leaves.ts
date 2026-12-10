@@ -98,7 +98,7 @@ export const leaveEnvelope = (
   meta: null,
 });
 
-/** A request waiting for a decision: Grace asked for Monday 14 December 2026 against project 1, as the Slack side sends it. */
+/** A request waiting for a decision: Grace asked for the morning of Monday 14 December 2026, against project 1 (Website), as the Slack side sends it. */
 export const pendingLeaveRow = {
   ...audit,
   id: 5,
@@ -112,7 +112,7 @@ export const pendingLeaveRow = {
   dayPart: 'first_half',
   days: 0.5,
   projectId: 1,
-  project: { id: 1, name: 'Apollo' },
+  project: { id: 1, name: 'Website' },
   decidedBy: null,
   decidedDate: null,
 };

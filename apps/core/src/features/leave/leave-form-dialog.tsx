@@ -12,9 +12,11 @@ import { Field, fieldA11y } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { usePeople } from '@/features/people/api';
+import { useProjects } from '@/features/projects/api';
 import { serviceMessage, statusOf } from '@/lib/core-api';
 import { useSaveLeave } from './api';
 import {
+  DAY_PARTS,
   LEAVE_TYPES,
   leaveFormSchema,
   toLeaveBody,
@@ -42,6 +44,7 @@ export function LeaveFormDialog({
   fallbackFocusId,
 }: LeaveFormDialogProps) {
   const people = usePeople();
+  const projects = useProjects();
   const save = useSaveLeave();
   // A message to show above the buttons: the service's own words when it wrote them for people (a leave that overlaps
   // another of the person's names the days it clashes with), or ours.
@@ -50,6 +53,8 @@ export function LeaveFormDialog({
     register,
     handleSubmit,
     reset,
+    watch,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LeaveFormValues>({
     resolver: zodResolver(leaveFormSchema),
@@ -67,6 +72,28 @@ export function LeaveFormDialog({
       setFailure(null);
     }
   }, [open, leave, personId, reset]);
+
+  // A half day is a single day: its last day follows its first and cannot be typed.
+  const halfDay = watch('dayPart') !== 'full';
+  const startDate = watch('startDate');
+  useEffect(() => {
+    if (halfDay) setValue('endDate', startDate);
+  }, [halfDay, startDate, setValue]);
+
+  // Every project, A to Z. A leave made against a project that has since been deleted keeps its name here, so the
+  // field still says what it was.
+  const projectOptions = useMemo(() => {
+    const options = (projects.data ?? []).map((project) => ({
+      id: project.id,
+      label: project.name,
+    }));
+    if (
+      leave?.project &&
+      !options.some((option) => option.id === leave.project?.id)
+    )
+      options.push({ id: leave.project.id, label: leave.project.name });
+    return options.sort((a, b) => a.label.localeCompare(b.label));
+  }, [projects.data, leave?.project]);
 
   const personOptions = useMemo(
     () =>
@@ -160,6 +187,23 @@ export function LeaveFormDialog({
               ))}
             </Select>
           </Field>
+          <Field
+            label="Part of the day"
+            htmlFor="leave-day-part"
+            error={errors.dayPart?.message}
+            hint={halfDay ? 'A half day is a single day.' : undefined}
+          >
+            <Select
+              {...fieldA11y('leave-day-part', errors.dayPart?.message)}
+              {...register('dayPart')}
+            >
+              {DAY_PARTS.map((part) => (
+                <option key={part.value} value={part.value}>
+                  {part.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <div className="grid gap-6 sm:grid-cols-2">
             <Field
               label="First day"
@@ -181,9 +225,30 @@ export function LeaveFormDialog({
                 {...fieldA11y('leave-end', errors.endDate?.message)}
                 {...register('endDate')}
                 type="date"
+                readOnly={halfDay}
               />
             </Field>
           </div>
+          <Field
+            label="Project"
+            htmlFor="leave-project"
+            error={errors.projectId?.message}
+            hint={
+              projects.isError ? 'Projects could not be loaded.' : undefined
+            }
+          >
+            <Select
+              {...fieldA11y('leave-project', errors.projectId?.message)}
+              {...register('projectId')}
+            >
+              <option value="">None</option>
+              {projectOptions.map((option) => (
+                <option key={option.id} value={String(option.id)}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field
             label="Reason"
             htmlFor="leave-reason"

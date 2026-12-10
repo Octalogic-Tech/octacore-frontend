@@ -1,12 +1,37 @@
+import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/page-header';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { LeaveTable } from './leave-table';
 
-/** Who was away and when: the leave register, with a record of each leave a person took. */
+// The page's tabs, in order. The chosen one is the `tab` in the address, so a reload, Back or a link lands on it.
+const TABS = ['requests'] as const;
+type Tab = (typeof TABS)[number];
+const tabOf = (value: string | null): Tab =>
+  TABS.find((tab) => tab === value) ?? 'requests';
+
+/** Who is away and when: the requests an admin decides, and the record of every leave. */
 export function LeavePage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = tabOf(searchParams.get('tab'));
+
+  // Requests is the bare address; every other tab is `?tab=`. Replacing the entry keeps Back for leaving the page.
+  function showTab(next: string) {
+    setSearchParams(next === 'requests' ? {} : { tab: next }, {
+      replace: true,
+    });
+  }
+
   return (
     <>
       <PageHeader title="Leave" />
-      <LeaveTable />
+      <Tabs value={tab} onValueChange={showTab}>
+        <TabsList aria-label="Leave sections">
+          <TabsTrigger value="requests">Requests</TabsTrigger>
+        </TabsList>
+        <TabsContent value="requests">
+          <LeaveTable />
+        </TabsContent>
+      </Tabs>
     </>
   );
 }

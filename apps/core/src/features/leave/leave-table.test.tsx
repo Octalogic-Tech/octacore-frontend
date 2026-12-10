@@ -1,12 +1,16 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { AxiosError } from 'axios';
 import { coreApi } from '@/lib/core-api';
 import {
   leaveEnvelope,
   leaveRows,
   leavesEnvelope,
+  pendingLeaveRow,
+  rejectedLeaveRow,
 } from '@/test/fixtures/leaves';
 import { peopleEnvelope } from '@/test/fixtures/people';
+import { projectsEnvelope } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
 import { LeaveTable } from './leave-table';
 
@@ -34,6 +38,7 @@ const serve = (leaves: unknown[] = leaveRows) =>
       };
     }
     if (path === '/people') return { data: peopleEnvelope() };
+    if (path === '/projects') return { data: projectsEnvelope() };
     throw new Error(`unexpected GET ${path}`);
   }) as never);
 
@@ -74,15 +79,42 @@ describe('LeaveTable: reading', () => {
     renderWithProviders(<LeaveTable />);
     await screen.findByRole('table', { name: 'Leave' });
     expect(bodyRows()).toEqual([
-      ['21 Aug 2026', 'Grace Hopper', 'Sick', '—'],
+      [
+        '21 Aug 2026',
+        'Grace Hopper',
+        'Sick',
+        '1',
+        '—',
+        'Approved by Admin User',
+        '—',
+      ],
       [
         '12 Mar 2026 to 14 Mar 2026',
         'Ada Lovelace',
         'Casual',
+        '2',
+        '—',
+        'Approved by Admin User',
         'Family wedding',
       ],
-      ['2 Feb 2026 to 6 Feb 2026', 'Grace Hopper', 'Earned', '—'],
-      ['24 Dec 2025 to 31 Dec 2025', 'Ada Lovelace', 'Unpaid', 'Travel'],
+      [
+        '2 Feb 2026 to 6 Feb 2026',
+        'Grace Hopper',
+        'Earned',
+        '5',
+        '—',
+        'Approved by Admin User',
+        '—',
+      ],
+      [
+        '24 Dec 2025 to 31 Dec 2025',
+        'Ada Lovelace',
+        'Unpaid',
+        '5',
+        '—',
+        'Approved by Admin User',
+        'Travel',
+      ],
     ]);
     expect(screen.getByText('1–4 of 4')).toBeInTheDocument();
   });
@@ -103,7 +135,17 @@ describe('LeaveTable: reading', () => {
     renderWithProviders(<LeaveTable />);
     await screen.findByRole('table', { name: 'Leave' });
     await user.type(screen.getByLabelText('Search leave'), 'sick');
-    expect(bodyRows()).toEqual([['21 Aug 2026', 'Grace Hopper', 'Sick', '—']]);
+    expect(bodyRows()).toEqual([
+      [
+        '21 Aug 2026',
+        'Grace Hopper',
+        'Sick',
+        '1',
+        '—',
+        'Approved by Admin User',
+        '—',
+      ],
+    ]);
   });
 
   it('narrows to a reason', async () => {
@@ -116,6 +158,9 @@ describe('LeaveTable: reading', () => {
         '12 Mar 2026 to 14 Mar 2026',
         'Ada Lovelace',
         'Casual',
+        '2',
+        '—',
+        'Approved by Admin User',
         'Family wedding',
       ],
     ]);
@@ -172,6 +217,9 @@ describe('LeaveTable: one person’s', () => {
     expect(bodyRows()[0]).toEqual([
       '12 Mar 2026 to 14 Mar 2026',
       'Casual',
+      '2',
+      '—',
+      'Approved by Admin User',
       'Family wedding',
     ]);
   });
@@ -423,4 +471,195 @@ describe('LeaveTable: empty and failed', () => {
       );
     }
   );
+});
+
+const failure = (status: number, message: string) =>
+  new AxiosError('failed', 'ERR_BAD_REQUEST', undefined, null, {
+    status,
+    data: { statusCode: status, message, data: null },
+    statusText: String(status),
+    headers: {},
+    config: {} as never,
+  });
+
+const withRequests = () =>
+  serve([pendingLeaveRow, ...leaveRows, rejectedLeaveRow]);
+
+describe('LeaveTable: status, days and project', () => {
+  it('shows each leave’s status, its days and its project, and says a half day is one', async () => {
+    withRequests();
+    renderWithProviders(<LeaveTable />);
+    await screen.findByRole('table', { name: 'Leave' });
+    const rows = bodyRows();
+    expect(rows[0]).toEqual([
+      '14 Dec 2026',
+      'Grace Hopper',
+      'Casual',
+      '0.5 · first half',
+      'Website',
+      'Pending',
+      'Dentist',
+    ]);
+    expect(rows[5]).toEqual([
+      '21 Dec 2026 to 22 Dec 2026',
+      'Ada Lovelace',
+      'Casual',
+      '2',
+      '—',
+      'Rejected by Admin User',
+      '—',
+    ]);
+  });
+
+  it('narrows to one status', async () => {
+    withRequests();
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await screen.findByRole('table', { name: 'Leave' });
+    const filter = screen.getByLabelText('Status');
+    expect(
+      within(filter)
+        .getAllByRole('option')
+        .map((option) => option.textContent)
+    ).toEqual(['All', 'Pending', 'Approved', 'Rejected', 'Cancelled']);
+    await user.selectOptions(filter, 'Pending');
+    expect(bodyRows().map((cells) => cells[5])).toEqual(['Pending']);
+    await user.selectOptions(filter, 'Rejected');
+    expect(bodyRows().map((cells) => cells[1])).toEqual(['Ada Lovelace']);
+    await user.selectOptions(filter, 'Cancelled');
+    expect(screen.getByText('No cancelled leave.')).toBeInTheDocument();
+  });
+
+  it('finds a leave by the word of its status', async () => {
+    withRequests();
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await screen.findByRole('table', { name: 'Leave' });
+    await user.type(screen.getByLabelText('Search leave'), 'pending');
+    expect(bodyRows()).toHaveLength(1);
+  });
+});
+
+describe('LeaveTable: deciding', () => {
+  const PENDING = 'Grace Hopper from 14 Dec 2026, first half (pending)';
+
+  it('offers Approve and Reject on a pending leave, Cancel on an approved one, and only Delete once it is decided', async () => {
+    withRequests();
+    renderWithProviders(<LeaveTable />);
+    await screen.findByRole('table', { name: 'Leave' });
+    const names = (row: number) =>
+      within(
+        within(screen.getByRole('table', { name: 'Leave' })).getAllByRole(
+          'row'
+        )[row]
+      )
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label')?.split(' ')[0]);
+    expect(names(1)).toEqual(['Edit', 'Approve', 'Reject', 'Delete']);
+    expect(names(2)).toEqual(['Edit', 'Cancel', 'Delete']);
+    expect(names(6)).toEqual(['Delete']);
+  });
+
+  it('approves with one click: POST, no question, and no body', async () => {
+    withRequests();
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await user.click(
+      await screen.findByRole('button', { name: `Approve ${PENDING}` })
+    );
+    await waitFor(() =>
+      expect(coreApi.post).toHaveBeenCalledWith('/leaves/5/approve')
+    );
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('asks before it rejects, and says it cannot be undone', async () => {
+    withRequests();
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await user.click(
+      await screen.findByRole('button', { name: `Reject ${PENDING}` })
+    );
+    expect(
+      screen.getByText('Reject the leave of “Grace Hopper”, 14 Dec 2026?')
+    ).toBeInTheDocument();
+    expect(coreApi.post).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Reject leave' }));
+    await waitFor(() =>
+      expect(coreApi.post).toHaveBeenCalledWith('/leaves/5/reject')
+    );
+  });
+
+  it('asks before it cancels an approved leave, and says its days come back', async () => {
+    withRequests();
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Cancel Ada Lovelace from 12 Mar 2026',
+      })
+    );
+    expect(
+      screen.getByText(/its days come back to the balance/i)
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel leave' }));
+    await waitFor(() =>
+      expect(coreApi.post).toHaveBeenCalledWith('/leaves/3/cancel')
+    );
+  });
+
+  it('shows the service’s own words when a leave was already decided elsewhere', async () => {
+    withRequests();
+    vi.mocked(coreApi.post).mockRejectedValue(
+      failure(409, 'Only a pending leave can be approved')
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await user.click(
+      await screen.findByRole('button', { name: `Approve ${PENDING}` })
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Only a pending leave can be approved'
+    );
+  });
+
+  it('says something went wrong when the decision fails otherwise', async () => {
+    withRequests();
+    vi.mocked(coreApi.post).mockRejectedValue(new Error('down'));
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await user.click(
+      await screen.findByRole('button', { name: `Approve ${PENDING}` })
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That did not work. Try again.'
+    );
+  });
+
+  it('reads the register again after a decision, so the new status is shown', async () => {
+    withRequests();
+    vi.mocked(coreApi.post).mockImplementation((async () => {
+      serve([
+        {
+          ...pendingLeaveRow,
+          leaveStatus: 'approved',
+          decidedBy: { id: 1, name: 'Admin User' },
+        },
+        ...leaveRows,
+        rejectedLeaveRow,
+      ]);
+      return saved;
+    }) as never);
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await user.click(
+      await screen.findByRole('button', { name: `Approve ${PENDING}` })
+    );
+    await waitFor(() =>
+      expect(bodyRows()[0][5]).toBe('Approved by Admin User')
+    );
+  });
 });
