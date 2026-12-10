@@ -12,16 +12,26 @@ import {
 import { Field, fieldA11y } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Arm } from '@/components/ui/marks';
+import { balanceSetupMessage, useLeaveBalance } from '@/features/leave/balance';
 import { useTechnologies } from '@/features/technologies/api';
+import { serviceMessage } from '@/lib/core-api';
+import { localToday } from '@/lib/format';
 import { useSavePerson } from './api';
 import {
   emptyPersonForm,
   personFormSchema,
   toFormValues,
   toPersonBody,
+  type BalancesShown,
   type PersonFormValues,
   type PersonRow,
 } from './schema';
+
+/** What sits under a leave balance field: it is the balance today, and saving a different number sets it to that. */
+const BALANCE_HINT = (editing: boolean) =>
+  editing
+    ? 'Days left today. Change it to set the balance to that number from today. Negative if overdrawn.'
+    : 'Days left today. Leave empty to start at 0. Negative if overdrawn.';
 
 interface PersonFormDialogProps {
   open: boolean;
@@ -40,24 +50,61 @@ export function PersonFormDialog({
 }: PersonFormDialogProps) {
   const technologies = useTechnologies();
   const save = useSavePerson();
-  const [failed, setFailed] = useState(false);
+  // The service's own words when it wrote them for people (a Slack ID already linked to someone), or ours.
+  const [failure, setFailure] = useState<string | null>(null);
   const {
     register,
     control,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<PersonFormValues>({
     resolver: zodResolver(personFormSchema),
     defaultValues: emptyPersonForm,
   });
+  // The person's balances as they stand today, which an edit opens on. What the form showed is kept (not read again
+  // from the query), so a balance that moves while the dialog is open is not mistaken for one the person typed.
+  const balance = useLeaveBalance(
+    person?.id,
+    localToday(),
+    open && person !== undefined
+  );
+  const [shown, setShown] = useState<BalancesShown | null>(null);
+  // The service's own words when balances cannot be read because Config has no leave start date yet.
+  const setupMessage = balance.isError
+    ? balanceSetupMessage(balance.error)
+    : undefined;
 
   useEffect(() => {
     if (open) {
       reset(toFormValues(person));
-      setFailed(false);
+      setFailure(null);
+      setShown(null);
     }
   }, [open, person, reset]);
+
+  // Once a fresh read of the balances arrives, show them: the fields are not on screen until then, so nothing typed can
+  // be overwritten.
+  useEffect(() => {
+    if (!open || shown !== null || !balance.isSuccess || balance.isFetching)
+      return;
+    const now = {
+      casual: String(balance.data.casual.balance),
+      sick: String(balance.data.sick.balance),
+      asOf: localToday(),
+    };
+    setValue('casualBalance', now.casual);
+    setValue('sickBalance', now.sick);
+    setShown(now);
+  }, [
+    open,
+    shown,
+    balance.isSuccess,
+    balance.isFetching,
+    balance.data,
+    setValue,
+  ]);
 
   // The person's own technologies are always offered, so a technology list that is still loading, has failed or has
   // since lost one cannot clear them on save.
@@ -74,11 +121,18 @@ export function PersonFormDialog({
   }, [technologies.data, person]);
 
   const submit = handleSubmit(async (values) => {
-    setFailed(false);
+    setFailure(null);
     try {
-      await save.mutateAsync({ id: person?.id, body: toPersonBody(values) });
-    } catch {
-      setFailed(true);
+      await save.mutateAsync({
+        id: person?.id,
+        body: toPersonBody(values, shown),
+      });
+    } catch (error) {
+      setFailure(
+        serviceMessage(error) ??
+          balanceSetupMessage(error) ??
+          'That did not save. Try again.'
+      );
       return;
     }
     onOpenChange(false);
@@ -196,6 +250,72 @@ export function PersonFormDialog({
               autoComplete="off"
             />
           </Field>
+          <Field
+            label="Slack member ID"
+            htmlFor="person-slack-user-id"
+            error={errors.slackUserId?.message}
+            hint="Like U0123ABCD: how Slack finds this person. Leave empty to unlink."
+          >
+            <Input
+              {...fieldA11y(
+                'person-slack-user-id',
+                errors.slackUserId?.message
+              )}
+              {...register('slackUserId')}
+              autoComplete="off"
+            />
+          </Field>
+          {person && shown === null ? (
+            <p role="status" className="text-small text-navy-72">
+              {balance.isError ? (
+                setupMessage ? (
+                  <>
+                    The leave balances cannot be set yet:{' '}
+                    <span>{setupMessage}</span>
+                  </>
+                ) : (
+                  'The leave balances could not be loaded.'
+                )
+              ) : (
+                'Loading the leave balances…'
+              )}
+            </p>
+          ) : (
+            <>
+              <Field
+                label="Casual leave balance"
+                htmlFor="person-casual-balance"
+                error={errors.casualBalance?.message}
+                hint={BALANCE_HINT(person !== undefined)}
+              >
+                <Input
+                  {...fieldA11y(
+                    'person-casual-balance',
+                    errors.casualBalance?.message
+                  )}
+                  {...register('casualBalance')}
+                  inputMode="decimal"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Sick leave balance"
+                htmlFor="person-sick-balance"
+                error={errors.sickBalance?.message}
+                hint={BALANCE_HINT(person !== undefined)}
+              >
+                <Input
+                  {...fieldA11y(
+                    'person-sick-balance',
+                    errors.sickBalance?.message
+                  )}
+                  {...register('sickBalance')}
+                  inputMode="decimal"
+                  autoComplete="off"
+                />
+              </Field>
+            </>
+          )}
           <Controller
             control={control}
             name="technologyIds"
@@ -239,12 +359,12 @@ export function PersonFormDialog({
               </fieldset>
             )}
           />
-          {failed ? (
+          {failure ? (
             <p
               role="alert"
               className="text-small font-semibold text-foreground"
             >
-              That did not save. Try again.
+              {failure}
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-3">

@@ -103,6 +103,9 @@ export const projectRowSchema = z
     projectStatus: projectStatusSchema,
     startDate: z.iso.date().nullable(),
     endDate: z.iso.date().nullable(),
+    // Who runs the project: leave requests on it are reported to them. Null with none, or once the person is deleted.
+    managerId: z.number().int().nullable(),
+    manager: z.object({ id: z.number().int(), name: z.string() }).nullable(),
     // The technologies the project uses, by name; the service sends only live ones.
     technologies: z.array(z.object({ id: z.number().int(), name: z.string() })),
     clientId: z.number().int().nullable(),
@@ -277,6 +280,8 @@ export const projectFormSchema = z
     // `YYYY-MM-DD` from a date input, or empty.
     startDate: z.string(),
     endDate: z.string(),
+    // The id of the manager, as the select's value; '' is none.
+    managerId: z.string(),
     // The ids of the ticked technologies, as the checkbox values.
     technologyIds: z.array(z.string()),
   })
@@ -309,6 +314,7 @@ export const emptyProjectForm: ProjectFormValues = {
   projectStatus: 'active',
   startDate: '',
   endDate: '',
+  managerId: '',
   technologyIds: [],
 };
 
@@ -336,6 +342,11 @@ export function toProjectFormValues(project?: ProjectRow): ProjectFormValues {
     projectStatus: project.projectStatus,
     startDate: project.startDate ?? '',
     endDate: project.endDate ?? '',
+    // A manager the service no longer embeds comes back as null: the form opens on No manager, not on a stale id.
+    managerId:
+      project.managerId !== null && project.manager !== null
+        ? String(project.managerId)
+        : '',
     technologyIds: project.technologies.map((technology) =>
       String(technology.id)
     ),
@@ -358,6 +369,8 @@ export interface ProjectBody {
   /** `YYYY-MM-DD`, or null to clear. */
   startDate: string | null;
   endDate: string | null;
+  /** The person who runs the project; null clears it. */
+  managerId: number | null;
   /** The whole set, always sent: an empty list clears the project's technologies. */
   technologyIds: number[];
 }
@@ -377,6 +390,7 @@ export function toProjectBody(values: ProjectFormValues): ProjectBody {
     projectStatus: projectStatusSchema.parse(values.projectStatus),
     startDate: orNull(values.startDate),
     endDate: orNull(values.endDate),
+    managerId: values.managerId === '' ? null : Number(values.managerId),
     technologyIds: values.technologyIds.map(Number),
   };
 }

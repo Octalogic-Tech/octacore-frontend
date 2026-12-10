@@ -1,3 +1,4 @@
+import { LEAVE_BALANCES } from '@/features/leave/balance';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { coreApi, unwrap } from '@/lib/core-api';
 import { personRowSchema, personRowsSchema, type PersonBody } from './schema';
@@ -56,6 +57,9 @@ function useRefreshPeople() {
       }),
       client.invalidateQueries({ queryKey: ALLOCATIONS, refetchType: 'none' }),
       client.invalidateQueries({ queryKey: LEAVES, refetchType: 'none' }),
+      // An opening balance or a join or leave date changes the person's balance, and a deleted person leaves the list:
+      // the balance card on this very page is refetched.
+      client.invalidateQueries({ queryKey: LEAVE_BALANCES }),
     ]);
 }
 

@@ -112,6 +112,10 @@ export function ProjectOverview({ project, invoices }: ProjectOverviewProps) {
           <dd className="font-semibold">{project.billingTypeLabel || NONE}</dd>
         </div>
         <div>
+          <dt className="text-small text-navy-80">Project manager</dt>
+          <dd className="font-semibold">{project.manager?.name || NONE}</dd>
+        </div>
+        <div>
           <dt className="text-small text-navy-80">Key</dt>
           <dd className="font-semibold">{project.key || NONE}</dd>
         </div>

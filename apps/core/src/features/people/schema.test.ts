@@ -59,6 +59,9 @@ describe('row schema', () => {
       imageLink: '',
       contractLink: '',
       monthlySalaryPaise: null,
+      slackUserId: '',
+      casualOpeningDays: 0,
+      sickOpeningDays: 0,
       technologies: [],
     });
   });
@@ -160,6 +163,9 @@ describe('toFormValues', () => {
       imageLink: 'https://example.com/ada.png',
       contractLink: 'https://example.com/ada-contract.pdf',
       monthlySalary: '85000.00',
+      slackUserId: 'U0123ABCD',
+      casualBalance: '',
+      sickBalance: '',
       technologyIds: ['2', '1'],
     });
   });
@@ -211,6 +217,7 @@ describe('toPersonBody', () => {
       imageLink: null,
       contractLink: null,
       monthlySalaryPaise: null,
+      slackUserId: null,
       technologyIds: [],
     });
   });
@@ -244,6 +251,7 @@ describe('toPersonBody', () => {
       imageLink: null,
       contractLink: null,
       monthlySalaryPaise: 9_250_000,
+      slackUserId: null,
       technologyIds: [3],
     });
   });
@@ -283,5 +291,152 @@ describe('personMatches', () => {
     expect(personMatches(ada, '85000')).toBe(false);
     expect(personMatches(ada, '2024')).toBe(false);
     expect(personMatches(ada, 'contract')).toBe(false);
+  });
+});
+
+describe('the Slack ID and the leave balances', () => {
+  it('reads the Slack ID (empty when not linked) and the opening balances in days', () => {
+    expect(ada.slackUserId).toBe('U0123ABCD');
+    expect(grace.slackUserId).toBe('');
+    expect(ada.casualOpeningDays).toBe(3);
+    expect(grace.sickOpeningDays).toBe(1.5);
+  });
+
+  it.each([
+    ['no opening balance', { casualOpeningDays: undefined }],
+    ['an opening balance that is not a number', { sickOpeningDays: '1' }],
+  ])('refuses a person with %s', (_label, change) => {
+    expect(
+      personRowsSchema.safeParse([{ ...personRows[0], ...change }]).success
+    ).toBe(false);
+  });
+
+  it.each([
+    '',
+    'U0123ABCD',
+    'W0123ABCD',
+    'u0123abcd',
+    ' U0123ABCD ',
+    'UABCDEF',
+  ])('accepts %j as a Slack ID, or none', (slackUserId) => {
+    expect(messages(form({ slackUserId }))).toEqual([]);
+  });
+
+  it.each([
+    'X0123ABCD',
+    'U12',
+    'U 0123ABCD',
+    'U0123-ABCD',
+    'U' + 'A'.repeat(21),
+  ])('refuses %j as a Slack ID', (slackUserId) => {
+    expect(messages(form({ slackUserId }))).toEqual([
+      'Use a Slack member ID, like U0123ABCD',
+    ]);
+  });
+
+  it.each([
+    '',
+    '0',
+    '3.5',
+    '-1',
+    '365',
+    '-365',
+    '  2  ',
+    '0.5',
+    '1.25',
+    '-0.75',
+  ])('accepts %j as a balance, or none', (value) => {
+    expect(
+      messages(form({ casualBalance: value, sickBalance: value }))
+    ).toEqual([]);
+  });
+
+  it.each(['many', '365.1', '-365.1', '1.234', '1,5', '1e2', '.5'])(
+    'refuses %j as a balance, on either type',
+    (value) => {
+      const message = 'Use -365 to 365 days, with up to two decimals';
+      expect(messages(form({ casualBalance: value }))).toEqual([message]);
+      expect(messages(form({ sickBalance: value }))).toEqual([message]);
+    }
+  );
+
+  it('opens a new person with no Slack ID and no balances, and an existing one with the same: the dialog fills the balances once the service has said what they are', () => {
+    expect(toFormValues()).toMatchObject({
+      slackUserId: '',
+      casualBalance: '',
+      sickBalance: '',
+    });
+    expect(toFormValues(ada)).toMatchObject({
+      slackUserId: 'U0123ABCD',
+      casualBalance: '',
+      sickBalance: '',
+    });
+  });
+
+  it('sends the Slack ID trimmed and none as null', () => {
+    expect(toPersonBody(form({ slackUserId: ' u0123abcd ' })).slackUserId).toBe(
+      'u0123abcd'
+    );
+    expect(toPersonBody(form()).slackUserId).toBeNull();
+  });
+});
+
+describe('toPersonBody and the balances of a person as they stand today', () => {
+  const shown = { casual: '2', sick: '0.5', asOf: '2026-12-11' };
+
+  it('sends no balance, and no opening balance, when none was typed', () => {
+    const body = toPersonBody(form());
+    for (const key of [
+      'casualBalance',
+      'sickBalance',
+      'balanceAsOf',
+      'casualOpeningDays',
+      'sickOpeningDays',
+    ])
+      expect(body).not.toHaveProperty(key);
+  });
+
+  it('sends the balances typed for a new person as numbers, as of today', () => {
+    expect(
+      toPersonBody(
+        form({ casualBalance: '2.5', sickBalance: '-1' }),
+        null,
+        '2026-12-12'
+      )
+    ).toMatchObject({
+      casualBalance: 2.5,
+      sickBalance: -1,
+      balanceAsOf: '2026-12-12',
+    });
+  });
+
+  it('sends only the balance that was changed, as of the day it was shown for', () => {
+    const body = toPersonBody(
+      form({ casualBalance: '10', sickBalance: '0.5' }),
+      shown,
+      '2026-12-13'
+    );
+
+    expect(body).toMatchObject({
+      casualBalance: 10,
+      balanceAsOf: '2026-12-11',
+    });
+    expect(body).not.toHaveProperty('sickBalance');
+  });
+
+  it('sends nothing when the balances are as they were shown, however they are written', () => {
+    const body = toPersonBody(
+      form({ casualBalance: '2.00', sickBalance: ' 0.50 ' }),
+      shown
+    );
+
+    for (const key of ['casualBalance', 'sickBalance', 'balanceAsOf'])
+      expect(body).not.toHaveProperty(key);
+  });
+
+  it('sends a balance of zero: that is a number, not none', () => {
+    expect(toPersonBody(form({ casualBalance: '0' }), shown)).toMatchObject({
+      casualBalance: 0,
+    });
   });
 });

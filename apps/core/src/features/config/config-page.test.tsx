@@ -48,7 +48,7 @@ describe('ConfigPage', () => {
     );
   });
 
-  it('has the four sections', async () => {
+  it('has the five sections', async () => {
     renderPage();
     await nameBox();
 
@@ -57,6 +57,7 @@ describe('ConfigPage', () => {
       'Bank payment details',
       'Tax details',
       'Invoice numbers',
+      'Leave',
     ]) {
       expect(
         screen.getByRole('heading', { level: 2, name })
@@ -217,6 +218,112 @@ describe('ConfigPage', () => {
 
     expect(
       await screen.findByText('Use at most 200 characters')
+    ).toBeInTheDocument();
+    expect(coreApi.patch).not.toHaveBeenCalled();
+  });
+});
+
+describe('ConfigPage: the leave policy', () => {
+  it('fills the leave fields from the service: the rates, the start date and the working days', async () => {
+    renderPage();
+    await nameBox();
+    expect(screen.getByLabelText('Casual leave a month')).toHaveValue('1');
+    expect(screen.getByLabelText('Sick leave a month')).toHaveValue('0.5');
+    expect(screen.getByLabelText('Leave start date')).toHaveValue('2026-12-01');
+    for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']) {
+      expect(screen.getByRole('checkbox', { name: day })).toBeChecked();
+    }
+    for (const day of ['Sat', 'Sun']) {
+      expect(screen.getByRole('checkbox', { name: day })).not.toBeChecked();
+    }
+  });
+
+  it('says a new rate also changes past balances, and what the start date is', async () => {
+    renderPage();
+    await nameBox();
+    expect(
+      screen.getByText(/a new rate also changes past balances/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/opening balances are taken at the start of this day/i)
+    ).toBeInTheDocument();
+  });
+
+  it('saves only the rates that changed, as numbers', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue({
+      data: configEnvelope({ ...configRow, casualLeavePerMonth: 1.5 }),
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await nameBox();
+    await user.clear(screen.getByLabelText('Casual leave a month'));
+    await user.type(screen.getByLabelText('Casual leave a month'), '1.5');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(coreApi.patch).toHaveBeenCalledWith('/config', {
+        casualLeavePerMonth: 1.5,
+      })
+    );
+  });
+
+  it('sends no start date as null, which clears it', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue({
+      data: configEnvelope({ ...configRow, leaveStartDate: null }),
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await nameBox();
+    await user.clear(screen.getByLabelText('Leave start date'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(coreApi.patch).toHaveBeenCalledWith('/config', {
+        leaveStartDate: null,
+      })
+    );
+  });
+
+  it('sends the working days as numbers, in order, once one is ticked', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue({
+      data: configEnvelope({
+        ...configRow,
+        workingWeekdays: [1, 2, 3, 4, 5, 6],
+      }),
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await nameBox();
+    await user.click(screen.getByRole('checkbox', { name: 'Sat' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(coreApi.patch).toHaveBeenCalledWith('/config', {
+        workingWeekdays: [1, 2, 3, 4, 5, 6],
+      })
+    );
+  });
+
+  it('will not save with no working day, and says so', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await nameBox();
+    for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']) {
+      await user.click(screen.getByRole('checkbox', { name: day }));
+    }
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText('Choose at least one working day')
+    ).toBeInTheDocument();
+    expect(coreApi.patch).not.toHaveBeenCalled();
+  });
+
+  it('refuses a rate the service would, before it is sent', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await nameBox();
+    await user.clear(screen.getByLabelText('Sick leave a month'));
+    await user.type(screen.getByLabelText('Sick leave a month'), '32');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText('Use 0 to 31 days, with up to two decimals')
     ).toBeInTheDocument();
     expect(coreApi.patch).not.toHaveBeenCalled();
   });

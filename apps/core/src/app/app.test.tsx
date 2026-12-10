@@ -123,6 +123,7 @@ describe('App shell', () => {
       'People',
       'Allocation',
       'Leave',
+      'Calendar',
       'Invoices',
       'Expenses',
       'Categories',
@@ -170,7 +171,7 @@ describe('App shell', () => {
     );
   });
 
-  it('puts People, Allocation and Leave in the Resources group, not under Work', () => {
+  it('puts People, Allocation, Leave and Calendar in the Resources group, not under Work', () => {
     renderAt('/');
     const nav = screen.getByRole('navigation', { name: 'Main' });
     const resources = within(
@@ -178,7 +179,7 @@ describe('App shell', () => {
     );
     expect(
       resources.getAllByRole('link').map((link) => link.textContent)
-    ).toEqual(['People', 'Allocation', 'Leave']);
+    ).toEqual(['People', 'Allocation', 'Leave', 'Calendar']);
     expect(resources.getByRole('link', { name: 'People' })).toHaveAttribute(
       'href',
       '/resources/people'
@@ -190,6 +191,10 @@ describe('App shell', () => {
     expect(resources.getByRole('link', { name: 'Leave' })).toHaveAttribute(
       'href',
       '/resources/leave'
+    );
+    expect(resources.getByRole('link', { name: 'Calendar' })).toHaveAttribute(
+      'href',
+      '/resources/calendar'
     );
     const work = within(within(nav).getByRole('list', { name: 'Work' }));
     expect(
@@ -281,6 +286,26 @@ describe('App shell', () => {
     );
   });
 
+  it('lets the Calendar use the full width, and gives the cap back on the pages after it', async () => {
+    const user = userEvent.setup();
+    renderAt('/resources/calendar');
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Calendar' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('main')).not.toHaveClass('max-w-[75rem]');
+
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Main' })).getByRole(
+        'link',
+        { name: 'Leave' }
+      )
+    );
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Leave' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('main')).toHaveClass('max-w-[75rem]');
+  });
+
   it('caps every page at the content width but lets the quote editor use the full width', async () => {
     const user = userEvent.setup();
     renderAt('/quotes');
@@ -334,6 +359,7 @@ describe('App shell', () => {
     ['/resources/people', 'People'],
     ['/resources/allocation', 'Allocation'],
     ['/resources/leave', 'Leave'],
+    ['/resources/calendar', 'Calendar'],
     ['/finance/invoices', 'Invoices'],
     ['/finance/expenses', 'Expenses'],
     ['/categories', 'Categories'],
@@ -358,6 +384,18 @@ describe('App shell', () => {
       'aria-current',
       'page'
     );
+  });
+
+  it('keeps Calendar current on its page, and not Leave', () => {
+    renderAt('/resources/calendar');
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(nav).getByRole('link', { name: 'Calendar' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    );
+    expect(
+      within(nav).getByRole('link', { name: 'Leave' })
+    ).not.toHaveAttribute('aria-current');
   });
 
   it('keeps Allocation current on its page, and not People', () => {

@@ -18,6 +18,7 @@ import { OverviewPage } from '@/features/overview/overview-page';
 import { PeoplePage } from '@/features/people/people-page';
 import { PersonDetailPage } from '@/features/people/person-detail-page';
 import { AllocationPage } from '@/features/allocation/allocation-page';
+import { LeaveCalendarPage } from '@/features/leave/leave-calendar-page';
 import { LeavePage } from '@/features/leave/leave-page';
 import { CashFlowPage } from '@/features/cash-flow/cash-flow-page';
 import { CurrencyTaxPage } from '@/features/currency-tax/currency-tax-page';
@@ -48,6 +49,7 @@ export default function App() {
           <Route path="resources/people/:id" element={<PersonDetailPage />} />
           <Route path="resources/allocation" element={<AllocationPage />} />
           <Route path="resources/leave" element={<LeavePage />} />
+          <Route path="resources/calendar" element={<LeaveCalendarPage />} />
           {/* People moved into Resources: a saved link still lands on it. */}
           <Route
             path="people"

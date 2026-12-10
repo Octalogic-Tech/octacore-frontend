@@ -591,10 +591,14 @@ interface Named {
       cy.get('[role="dialog"]').should('not.exist');
       cy.get('table[aria-label="Leave"] tbody tr').should('have.length', 1);
       cy.get('table[aria-label="Leave"] tbody tr').then((rows) => {
+        // Monday 4 to Wednesday 6 May is three working days. A leave recorded by hand is approved.
         expect(cellsOf(rows, 3)).to.deep.equal([
-          ['4 May 2026 to 6 May 2026', 'Sick', 'Fever'],
+          ['4 May 2026 to 6 May 2026', 'Sick', '3'],
         ]);
       });
+      cy.get('table[aria-label="Leave"] tbody tr')
+        .should('contain', 'Approved')
+        .and('contain', 'Fever');
       cy.contains('[role="tab"]', 'Leave').should('contain', '1');
 
       // A leave that overlaps this one is refused, naming the days it clashes with.
@@ -624,7 +628,7 @@ interface Named {
       cy.contains('h1', 'Leave');
       cy.get('table[aria-label="Leave"] tbody tr').then((rows) => {
         expect(cellsOf(rows, 4)).to.deep.equal([
-          ['4 May 2026 to 6 May 2026', lee, 'Sick', 'Fever'],
+          ['4 May 2026 to 6 May 2026', lee, 'Sick', '3'],
         ]);
       });
       shoot('resources-leave');
