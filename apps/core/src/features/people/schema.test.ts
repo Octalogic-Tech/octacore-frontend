@@ -164,8 +164,8 @@ describe('toFormValues', () => {
       contractLink: 'https://example.com/ada-contract.pdf',
       monthlySalary: '85000.00',
       slackUserId: 'U0123ABCD',
-      casualOpeningDays: '3',
-      sickOpeningDays: '0',
+      casualBalance: '',
+      sickBalance: '',
       technologyIds: ['2', '1'],
     });
   });
@@ -218,8 +218,6 @@ describe('toPersonBody', () => {
       contractLink: null,
       monthlySalaryPaise: null,
       slackUserId: null,
-      casualOpeningDays: 0,
-      sickOpeningDays: 0,
       technologyIds: [],
     });
   });
@@ -254,8 +252,6 @@ describe('toPersonBody', () => {
       contractLink: null,
       monthlySalaryPaise: 9_250_000,
       slackUserId: null,
-      casualOpeningDays: 0,
-      sickOpeningDays: 1.5,
       technologyIds: [3],
     });
   });
@@ -298,7 +294,7 @@ describe('personMatches', () => {
   });
 });
 
-describe('the Slack ID and the opening leave balances', () => {
+describe('the Slack ID and the leave balances', () => {
   it('reads the Slack ID (empty when not linked) and the opening balances in days', () => {
     expect(ada.slackUserId).toBe('U0123ABCD');
     expect(grace.slackUserId).toBe('');
@@ -338,52 +334,109 @@ describe('the Slack ID and the opening leave balances', () => {
     ]);
   });
 
-  it.each(['0', '3.5', '-1', '365', '-365', '  2  ', '0.5'])(
-    'accepts %j opening days',
+  it.each([
+    '',
+    '0',
+    '3.5',
+    '-1',
+    '365',
+    '-365',
+    '  2  ',
+    '0.5',
+    '1.25',
+    '-0.75',
+  ])('accepts %j as a balance, or none', (value) => {
+    expect(
+      messages(form({ casualBalance: value, sickBalance: value }))
+    ).toEqual([]);
+  });
+
+  it.each(['many', '365.1', '-365.1', '1.234', '1,5', '1e2', '.5'])(
+    'refuses %j as a balance, on either type',
     (value) => {
-      expect(
-        messages(form({ casualOpeningDays: value, sickOpeningDays: value }))
-      ).toEqual([]);
+      const message = 'Use -365 to 365 days, with up to two decimals';
+      expect(messages(form({ casualBalance: value }))).toEqual([message]);
+      expect(messages(form({ sickBalance: value }))).toEqual([message]);
     }
   );
 
-  it.each(['', 'many', '365.1', '-365.1', '1.25', '1,5', '1e2'])(
-    'refuses %j opening days, on either type',
-    (value) => {
-      const message = 'Use -365 to 365 days, with one decimal at most';
-      expect(messages(form({ casualOpeningDays: value }))).toEqual([message]);
-      expect(messages(form({ sickOpeningDays: value }))).toEqual([message]);
-    }
-  );
-
-  it('opens a new person with no Slack ID and no opening days, and an existing one as text', () => {
+  it('opens a new person with no Slack ID and no balances, and an existing one with the same: the dialog fills the balances once the service has said what they are', () => {
     expect(toFormValues()).toMatchObject({
       slackUserId: '',
-      casualOpeningDays: '0',
-      sickOpeningDays: '0',
+      casualBalance: '',
+      sickBalance: '',
     });
     expect(toFormValues(ada)).toMatchObject({
       slackUserId: 'U0123ABCD',
-      casualOpeningDays: '3',
-      sickOpeningDays: '0',
+      casualBalance: '',
+      sickBalance: '',
     });
-    expect(toFormValues(grace).sickOpeningDays).toBe('1.5');
   });
 
-  it('sends the Slack ID trimmed and none as null, and the opening days as numbers', () => {
+  it('sends the Slack ID trimmed and none as null', () => {
+    expect(toPersonBody(form({ slackUserId: ' u0123abcd ' })).slackUserId).toBe(
+      'u0123abcd'
+    );
+    expect(toPersonBody(form()).slackUserId).toBeNull();
+  });
+});
+
+describe('toPersonBody and the balances of a person as they stand today', () => {
+  const shown = { casual: '2', sick: '0.5', asOf: '2026-12-11' };
+
+  it('sends no balance, and no opening balance, when none was typed', () => {
+    const body = toPersonBody(form());
+    for (const key of [
+      'casualBalance',
+      'sickBalance',
+      'balanceAsOf',
+      'casualOpeningDays',
+      'sickOpeningDays',
+    ])
+      expect(body).not.toHaveProperty(key);
+  });
+
+  it('sends the balances typed for a new person as numbers, as of today', () => {
     expect(
       toPersonBody(
-        form({
-          slackUserId: ' u0123abcd ',
-          casualOpeningDays: '2.5',
-          sickOpeningDays: '-1',
-        })
+        form({ casualBalance: '2.5', sickBalance: '-1' }),
+        null,
+        '2026-12-12'
       )
     ).toMatchObject({
-      slackUserId: 'u0123abcd',
-      casualOpeningDays: 2.5,
-      sickOpeningDays: -1,
+      casualBalance: 2.5,
+      sickBalance: -1,
+      balanceAsOf: '2026-12-12',
     });
-    expect(toPersonBody(form()).slackUserId).toBeNull();
+  });
+
+  it('sends only the balance that was changed, as of the day it was shown for', () => {
+    const body = toPersonBody(
+      form({ casualBalance: '10', sickBalance: '0.5' }),
+      shown,
+      '2026-12-13'
+    );
+
+    expect(body).toMatchObject({
+      casualBalance: 10,
+      balanceAsOf: '2026-12-11',
+    });
+    expect(body).not.toHaveProperty('sickBalance');
+  });
+
+  it('sends nothing when the balances are as they were shown, however they are written', () => {
+    const body = toPersonBody(
+      form({ casualBalance: '2.00', sickBalance: ' 0.50 ' }),
+      shown
+    );
+
+    for (const key of ['casualBalance', 'sickBalance', 'balanceAsOf'])
+      expect(body).not.toHaveProperty(key);
+  });
+
+  it('sends a balance of zero: that is a number, not none', () => {
+    expect(toPersonBody(form({ casualBalance: '0' }), shown)).toMatchObject({
+      casualBalance: 0,
+    });
   });
 });

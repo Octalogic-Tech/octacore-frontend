@@ -1,4 +1,8 @@
-import { personRowSchema } from '@/features/people/schema';
+import {
+  personRowSchema,
+  toFormValues as toPersonFormValues,
+  toPersonBody,
+} from '@/features/people/schema';
 import { projectRowSchema } from '@/features/projects/schema';
 import { unwrap } from '@/lib/core-api';
 import { signInLive, type LiveSend } from '@/test/live-api';
@@ -332,6 +336,83 @@ describe.skipIf(!base)('the running core service, leave', () => {
       expect(await leavesOf(person.id)).toEqual([]);
     } finally {
       expect((await send('DELETE', `/people/${person.id}`)).status).toBe(200);
+    }
+  });
+
+  it('sets a balance as it stands on a day, from the body the people form sends', async () => {
+    // A month earns 0.75 casual and 0.5 sick day, from 1 December. The person joined earlier, so on 20 December one
+    // credit of each has been made.
+    const before = (await (await send('GET', '/config')).json()).data;
+    expect(
+      (
+        await send('PATCH', '/config', {
+          casualLeavePerMonth: 0.75,
+          sickLeavePerMonth: 0.5,
+          leaveStartDate: '2026-12-01',
+          workingWeekdays: [1, 2, 3, 4, 5],
+        })
+      ).status
+    ).toBe(200);
+    const person = await createPerson('Balance check');
+    try {
+      // The form's own builder, so the service is shown what the page sends: only the balances typed, and the day.
+      const body = toPersonBody(
+        {
+          ...toPersonFormValues(),
+          name: 'Balance check',
+          joinDate: '2026-01-05',
+          casualBalance: '2.33',
+          sickBalance: '-1',
+        },
+        null,
+        '2026-12-20'
+      );
+      const patched = await send('PATCH', `/people/${person.id}`, body);
+      expect(patched.status).toBe(200);
+      // The opening balances that get there: 2.33 - 0.75 = 1.58 (two decimals), -1 - 0.5 = -1.5.
+      expect(unwrap(await patched.json(), personRowSchema)).toMatchObject({
+        casualOpeningDays: 1.58,
+        sickOpeningDays: -1.5,
+      });
+      const balance = unwrap(
+        await (
+          await send('GET', `/leaves/balances/${person.id}?asOf=2026-12-20`)
+        ).json(),
+        leaveBalanceSchema
+      );
+      expect(balance.casual.balance).toBe(2.33);
+      expect(balance.sick.balance).toBe(-1);
+
+      // An edit that sends no balance leaves the opening balances as they are.
+      const renamed = await send(
+        'PATCH',
+        `/people/${person.id}`,
+        toPersonBody({
+          ...toPersonFormValues(),
+          name: 'Balance check, renamed',
+          joinDate: '2026-01-05',
+        })
+      );
+      expect(renamed.status).toBe(200);
+      expect(unwrap(await renamed.json(), personRowSchema)).toMatchObject({
+        casualOpeningDays: 1.58,
+        sickOpeningDays: -1.5,
+      });
+
+      // Both a balance and an opening balance of one type is refused, in words.
+      const both = await send('PATCH', `/people/${person.id}`, {
+        casualBalance: 1,
+        casualOpeningDays: 1,
+      });
+      expect(both.status).toBe(422);
+    } finally {
+      await send('DELETE', `/people/${person.id}`);
+      await send('PATCH', '/config', {
+        casualLeavePerMonth: before.casualLeavePerMonth,
+        sickLeavePerMonth: before.sickLeavePerMonth,
+        leaveStartDate: before.leaveStartDate,
+        workingWeekdays: before.workingWeekdays,
+      });
     }
   });
 

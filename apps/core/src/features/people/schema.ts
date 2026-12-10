@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { localToday } from '@/lib/format';
 import { amountProblem, parseAmount, toAmountText } from '@/lib/money';
 
 const nullToEmpty = (text: string | null) => text ?? '';
@@ -46,9 +47,10 @@ export function personMatches(person: PersonRow, query: string): boolean {
 // A Slack member ID: a U or a W, then 6 to 20 letters or digits. Any case: the service writes it in capitals.
 const SLACK_ID = /^[UW][A-Z0-9]{6,20}$/i;
 
-/** Opening days: -365 to 365 with one decimal at most, as the service takes them. */
-const openingDaysAreValid = (value: string) =>
-  /^-?\d+(\.\d)?$/.test(value) && Math.abs(Number(value)) <= 365;
+/** A leave balance in days: none (empty), or -365 to 365 with two decimals at most, as the service takes it. */
+const balanceIsValid = (value: string) =>
+  value === '' ||
+  (/^-?\d+(\.\d{1,2})?$/.test(value) && Math.abs(Number(value)) <= 365);
 
 // Every field is text, so a blank field can be told from a typed one. The dates are what a date input holds:
 // `YYYY-MM-DD`, or '' when empty.
@@ -66,9 +68,10 @@ export const personFormSchema = z
     monthlySalary: z.string().trim(),
     // A Slack member ID like U0123ABCD, in any case (the service upper-cases it); empty is not linked.
     slackUserId: z.string().trim(),
-    // Days, as text: one decimal at most, -365 to 365. Always filled: 0 is none.
-    casualOpeningDays: z.string().trim(),
-    sickOpeningDays: z.string().trim(),
+    // The leave balance as it stands today, in days, as text: -365 to 365 with two decimals at most. Empty is none: for a
+    // new person, no balance given; for one being edited, the balance left as it is.
+    casualBalance: z.string().trim(),
+    sickBalance: z.string().trim(),
     // The ids of the ticked technologies, as the checkbox values.
     technologyIds: z.array(z.string()),
   })
@@ -80,12 +83,12 @@ export const personFormSchema = z
         message: 'Use a Slack member ID, like U0123ABCD',
       });
     }
-    for (const field of ['casualOpeningDays', 'sickOpeningDays'] as const) {
-      if (!openingDaysAreValid(values[field])) {
+    for (const field of ['casualBalance', 'sickBalance'] as const) {
+      if (!balanceIsValid(values[field])) {
         context.addIssue({
           code: 'custom',
           path: [field],
-          message: 'Use -365 to 365 days, with one decimal at most',
+          message: 'Use -365 to 365 days, with up to two decimals',
         });
       }
     }
@@ -118,8 +121,8 @@ export const emptyPersonForm: PersonFormValues = {
   contractLink: '',
   monthlySalary: '',
   slackUserId: '',
-  casualOpeningDays: '0',
-  sickOpeningDays: '0',
+  casualBalance: '',
+  sickBalance: '',
   technologyIds: [],
 };
 
@@ -138,8 +141,9 @@ export function toFormValues(person?: PersonRow): PersonFormValues {
         ? ''
         : toAmountText(person.monthlySalaryPaise),
     slackUserId: person.slackUserId,
-    casualOpeningDays: String(person.casualOpeningDays),
-    sickOpeningDays: String(person.sickOpeningDays),
+    // Filled by the dialog once the service has said what the balances are today.
+    casualBalance: '',
+    sickBalance: '',
     technologyIds: person.technologies.map((technology) =>
       String(technology.id)
     ),
@@ -158,15 +162,38 @@ export interface PersonBody {
   monthlySalaryPaise: number | null;
   /** Null unlinks the person from Slack. */
   slackUserId: string | null;
-  /** In days, as the service takes them. */
-  casualOpeningDays: number;
-  sickOpeningDays: number;
+  /**
+   * The leave balance as it stands on `balanceAsOf`, in days: the service works out the opening balance from it. Sent
+   * only for what was typed (a new person) or changed (an edit), so any other edit needs no leave start date.
+   */
+  casualBalance?: number;
+  sickBalance?: number;
+  balanceAsOf?: string;
   /** The whole set, always sent: an empty list clears the person's technologies. */
   technologyIds: number[];
 }
 
-/** Empty optional fields go as null: PATCH changes only what it is sent, and null clears. */
-export function toPersonBody(values: PersonFormValues): PersonBody {
+/** What the form showed for the balances of a person being edited, and the day it showed them as of. */
+export interface BalancesShown {
+  casual: string;
+  sick: string;
+  asOf: string;
+}
+
+/**
+ * Empty optional fields go as null: PATCH changes only what it is sent, and null clears. A balance goes only when it was
+ * typed for a new person (`shown` is null) or differs from what the form showed, as of the day it was read for; `today`
+ * is the day of a new person's.
+ */
+export function toPersonBody(
+  values: PersonFormValues,
+  shown: BalancesShown | null = null,
+  today: string = localToday()
+): PersonBody {
+  const changed = (typed: string, before?: string) =>
+    typed !== '' && (before === undefined || Number(typed) !== Number(before));
+  const casual = changed(values.casualBalance, shown?.casual);
+  const sick = changed(values.sickBalance, shown?.sick);
   return {
     name: values.name,
     email: orNull(values.email),
@@ -178,8 +205,9 @@ export function toPersonBody(values: PersonFormValues): PersonBody {
     monthlySalaryPaise:
       values.monthlySalary === '' ? null : parseAmount(values.monthlySalary),
     slackUserId: orNull(values.slackUserId.trim()),
-    casualOpeningDays: Number(values.casualOpeningDays),
-    sickOpeningDays: Number(values.sickOpeningDays),
+    ...(casual ? { casualBalance: Number(values.casualBalance) } : {}),
+    ...(sick ? { sickBalance: Number(values.sickBalance) } : {}),
+    ...(casual || sick ? { balanceAsOf: shown?.asOf ?? today } : {}),
     technologyIds: values.technologyIds.map(Number),
   };
 }

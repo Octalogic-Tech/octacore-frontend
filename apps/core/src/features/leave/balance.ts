@@ -59,8 +59,15 @@ export function useLeaveBalances(asOf?: string) {
   });
 }
 
-/** One person's balance, for their own page, as of `asOf` (a `YYYY-MM-DD` day; the service's today when left out). */
-export function useLeaveBalance(personId: number, asOf?: string) {
+/**
+ * One person's balance, as of `asOf` (a `YYYY-MM-DD` day; the service's today when left out). Their own page reads it,
+ * and so does the people form. `personId` may be missing, or `enabled` false, and then nothing is asked.
+ */
+export function useLeaveBalance(
+  personId: number | undefined,
+  asOf?: string,
+  enabled = true
+) {
   return useQuery({
     queryKey: [
       ...LEAVE_BALANCES,
@@ -68,6 +75,7 @@ export function useLeaveBalance(personId: number, asOf?: string) {
       personId,
       ...(asOf ? [asOf] : []),
     ] as const,
+    enabled: enabled && personId !== undefined,
     queryFn: async () =>
       unwrap(
         (

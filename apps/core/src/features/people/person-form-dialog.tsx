@@ -12,17 +12,26 @@ import {
 import { Field, fieldA11y } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Arm } from '@/components/ui/marks';
+import { balanceSetupMessage, useLeaveBalance } from '@/features/leave/balance';
 import { useTechnologies } from '@/features/technologies/api';
 import { serviceMessage } from '@/lib/core-api';
+import { localToday } from '@/lib/format';
 import { useSavePerson } from './api';
 import {
   emptyPersonForm,
   personFormSchema,
   toFormValues,
   toPersonBody,
+  type BalancesShown,
   type PersonFormValues,
   type PersonRow,
 } from './schema';
+
+/** What sits under a leave balance field: it is the balance today, and saving a different number sets it to that. */
+const BALANCE_HINT = (editing: boolean) =>
+  editing
+    ? 'Days left today. Change it to set the balance to that number from today. Negative if overdrawn.'
+    : 'Days left today. Leave empty to start at 0. Negative if overdrawn.';
 
 interface PersonFormDialogProps {
   open: boolean;
@@ -48,18 +57,54 @@ export function PersonFormDialog({
     control,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<PersonFormValues>({
     resolver: zodResolver(personFormSchema),
     defaultValues: emptyPersonForm,
   });
+  // The person's balances as they stand today, which an edit opens on. What the form showed is kept (not read again
+  // from the query), so a balance that moves while the dialog is open is not mistaken for one the person typed.
+  const balance = useLeaveBalance(
+    person?.id,
+    localToday(),
+    open && person !== undefined
+  );
+  const [shown, setShown] = useState<BalancesShown | null>(null);
+  // The service's own words when balances cannot be read because Config has no leave start date yet.
+  const setupMessage = balance.isError
+    ? balanceSetupMessage(balance.error)
+    : undefined;
 
   useEffect(() => {
     if (open) {
       reset(toFormValues(person));
       setFailure(null);
+      setShown(null);
     }
   }, [open, person, reset]);
+
+  // Once a fresh read of the balances arrives, show them: the fields are not on screen until then, so nothing typed can
+  // be overwritten.
+  useEffect(() => {
+    if (!open || shown !== null || !balance.isSuccess || balance.isFetching)
+      return;
+    const now = {
+      casual: String(balance.data.casual.balance),
+      sick: String(balance.data.sick.balance),
+      asOf: localToday(),
+    };
+    setValue('casualBalance', now.casual);
+    setValue('sickBalance', now.sick);
+    setShown(now);
+  }, [
+    open,
+    shown,
+    balance.isSuccess,
+    balance.isFetching,
+    balance.data,
+    setValue,
+  ]);
 
   // The person's own technologies are always offered, so a technology list that is still loading, has failed or has
   // since lost one cannot clear them on save.
@@ -78,9 +123,16 @@ export function PersonFormDialog({
   const submit = handleSubmit(async (values) => {
     setFailure(null);
     try {
-      await save.mutateAsync({ id: person?.id, body: toPersonBody(values) });
+      await save.mutateAsync({
+        id: person?.id,
+        body: toPersonBody(values, shown),
+      });
     } catch (error) {
-      setFailure(serviceMessage(error) ?? 'That did not save. Try again.');
+      setFailure(
+        serviceMessage(error) ??
+          balanceSetupMessage(error) ??
+          'That did not save. Try again.'
+      );
       return;
     }
     onOpenChange(false);
@@ -213,38 +265,57 @@ export function PersonFormDialog({
               autoComplete="off"
             />
           </Field>
-          <Field
-            label="Casual leave, opening balance"
-            htmlFor="person-casual-opening"
-            error={errors.casualOpeningDays?.message}
-            hint="Days at the start of the leave start date in Config. Negative if overdrawn."
-          >
-            <Input
-              {...fieldA11y(
-                'person-casual-opening',
-                errors.casualOpeningDays?.message
+          {person && shown === null ? (
+            <p role="status" className="text-small text-navy-72">
+              {balance.isError ? (
+                setupMessage ? (
+                  <>
+                    The leave balances cannot be set yet:{' '}
+                    <span>{setupMessage}</span>
+                  </>
+                ) : (
+                  'The leave balances could not be loaded.'
+                )
+              ) : (
+                'Loading the leave balances…'
               )}
-              {...register('casualOpeningDays')}
-              inputMode="decimal"
-              autoComplete="off"
-            />
-          </Field>
-          <Field
-            label="Sick leave, opening balance"
-            htmlFor="person-sick-opening"
-            error={errors.sickOpeningDays?.message}
-            hint="Days at the start of the leave start date in Config. Negative if overdrawn."
-          >
-            <Input
-              {...fieldA11y(
-                'person-sick-opening',
-                errors.sickOpeningDays?.message
-              )}
-              {...register('sickOpeningDays')}
-              inputMode="decimal"
-              autoComplete="off"
-            />
-          </Field>
+            </p>
+          ) : (
+            <>
+              <Field
+                label="Casual leave balance"
+                htmlFor="person-casual-balance"
+                error={errors.casualBalance?.message}
+                hint={BALANCE_HINT(person !== undefined)}
+              >
+                <Input
+                  {...fieldA11y(
+                    'person-casual-balance',
+                    errors.casualBalance?.message
+                  )}
+                  {...register('casualBalance')}
+                  inputMode="decimal"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Sick leave balance"
+                htmlFor="person-sick-balance"
+                error={errors.sickBalance?.message}
+                hint={BALANCE_HINT(person !== undefined)}
+              >
+                <Input
+                  {...fieldA11y(
+                    'person-sick-balance',
+                    errors.sickBalance?.message
+                  )}
+                  {...register('sickBalance')}
+                  inputMode="decimal"
+                  autoComplete="off"
+                />
+              </Field>
+            </>
+          )}
           <Controller
             control={control}
             name="technologyIds"
