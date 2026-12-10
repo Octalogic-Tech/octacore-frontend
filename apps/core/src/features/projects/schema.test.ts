@@ -9,10 +9,12 @@ import {
   projectRows,
   resourceRows,
 } from '@/test/fixtures/projects';
+import { emptyPaymentDetails } from './invoice-payment';
 import {
   blankLine,
   discountAmount,
   draftToLines,
+  duplicateToFormValues,
   emailFormSchema,
   emptyInvoiceForm,
   emptyProjectForm,
@@ -22,6 +24,7 @@ import {
   invoiceRowsSchema,
   invoiceTotals,
   lineAmount,
+  linesAreUntouched,
   linesTotal,
   makeInvoiceFormSchema,
   overdueTotal,
@@ -94,6 +97,19 @@ const invoiceMessages = (values: InvoiceFormValues) => {
     ? []
     : result.error.issues.map((issue) => issue.message);
 };
+
+/** Each issue as `[field, message]`, for a schema built with these options. */
+const invoiceIssues = (
+  options: Parameters<typeof makeInvoiceFormSchema>[0],
+  values: InvoiceFormValues
+) => {
+  const result = makeInvoiceFormSchema(options).safeParse(values);
+  return result.success
+    ? []
+    : result.error.issues.map((issue) => [issue.path.join('.'), issue.message]);
+};
+
+const PLAIN = { numberRequired: true, india: false, projectRequired: false };
 
 describe('project row schema', () => {
   it('flattens the embedded client to its name, turns nulls into empty text and adds the type labels', () => {
@@ -725,11 +741,74 @@ describe('invoice form schema', () => {
       'The amount is too large',
     ]);
   });
+
+  it('asks for the date paid once the invoice is marked paid', () => {
+    expect(invoiceIssues(PLAIN, invoiceForm({ paid: true }))).toEqual([
+      ['paidDate', 'Date paid is required'],
+    ]);
+  });
+
+  it('asks an INR invoice that has a TDS for the received amount, at that field', () => {
+    expect(
+      invoiceIssues(
+        { ...PLAIN, india: true },
+        invoiceForm({ paid: true, paidDate: '2026-10-15', tdsPercent: '10' })
+      )
+    ).toEqual([['receivedAmount', 'Enter the received amount']]);
+  });
+
+  it('asks a foreign invoice with an amount for the rate, at that field', () => {
+    expect(
+      invoiceIssues(
+        PLAIN,
+        invoiceForm({
+          paid: true,
+          paidDate: '2026-10-15',
+          receivedAmount: '830.00',
+        })
+      )
+    ).toEqual([['receiptRate', 'Enter the rate the payment was converted at']]);
+  });
+
+  it('does not look at the payment fields while the invoice is not marked paid', () => {
+    expect(
+      invoiceIssues(
+        PLAIN,
+        invoiceForm({
+          paid: false,
+          tdsPercent: 'abc',
+          receivedAmount: 'x',
+          receiptRate: 'y',
+        })
+      )
+    ).toEqual([]);
+  });
+
+  it('asks for a project only when one is required', () => {
+    expect(
+      invoiceIssues({ ...PLAIN, projectRequired: true }, invoiceForm())
+    ).toEqual([['projectId', 'Choose a project']]);
+    expect(
+      invoiceIssues(
+        { ...PLAIN, projectRequired: true },
+        invoiceForm({ projectId: '4' })
+      )
+    ).toEqual([]);
+    expect(invoiceIssues(PLAIN, invoiceForm())).toEqual([]);
+  });
 });
 
 describe('toInvoiceBody', () => {
+  const noDetails = {
+    receivedPaise: null,
+    tdsPercent: null,
+    receiptRate: null,
+    transferFeePaise: null,
+    inwardGstPaise: null,
+  };
+
   it('sends the lines as numbers, empty optional fields as null, and no amount', () => {
-    expect(toInvoiceBody(invoiceForm())).toEqual({
+    expect(toInvoiceBody(invoiceForm(), false)).toEqual({
       number: 'INV-001',
       description: null,
       issueDate: '2026-10-01',
@@ -739,6 +818,7 @@ describe('toInvoiceBody', () => {
       periodEnd: null,
       discountPercent: 0,
       taxRate: 0,
+      ...noDetails,
       lineItems: [
         {
           description: 'Backend work',
@@ -752,7 +832,8 @@ describe('toInvoiceBody', () => {
 
   it('sends a rate of 12.50 as 1250 cents, and each line with only the keys the service takes', () => {
     const body = toInvoiceBody(
-      invoiceForm({ lines: [lineForm({ rate: '12.50' })] })
+      invoiceForm({ lines: [lineForm({ rate: '12.50' })] }),
+      false
     );
     expect(body.lineItems).toEqual([
       {
@@ -766,7 +847,8 @@ describe('toInvoiceBody', () => {
 
   it('reads leading zeros as the number they spell', () => {
     const body = toInvoiceBody(
-      invoiceForm({ lines: [lineForm({ quantity: '007', rate: '085' })] })
+      invoiceForm({ lines: [lineForm({ quantity: '007', rate: '085' })] }),
+      false
     );
     expect(body.lineItems).toEqual([
       {
@@ -783,13 +865,73 @@ describe('toInvoiceBody', () => {
       invoiceForm({
         description: 'Final',
         dueDate: '2026-10-31',
+        paid: true,
         paidDate: '2026-10-15',
-      })
+      }),
+      false
     );
     expect(body).toMatchObject({
       description: 'Final',
       dueDate: '2026-10-31',
       paidDate: '2026-10-15',
+    });
+  });
+
+  it('sends no paid date and no details while the invoice is not marked paid, whatever was typed', () => {
+    const body = toInvoiceBody(
+      invoiceForm({
+        paid: false,
+        paidDate: '2026-10-15',
+        receivedAmount: '212400.00',
+        tdsPercent: '10',
+      }),
+      true
+    );
+    expect(body).toMatchObject({ paidDate: null, ...noDetails });
+  });
+
+  it('sends the paid date and five nulls when it is marked paid and nothing else is given', () => {
+    expect(
+      toInvoiceBody(invoiceForm({ paid: true, paidDate: '2026-10-15' }), false)
+    ).toMatchObject({ paidDate: '2026-10-15', ...noDetails });
+  });
+
+  it('sends an INR record as the paise and the TDS', () => {
+    expect(
+      toInvoiceBody(
+        invoiceForm({
+          paid: true,
+          paidDate: '2026-10-15',
+          receivedAmount: '212400.00',
+          tdsPercent: '10',
+        }),
+        true
+      )
+    ).toMatchObject({
+      paidDate: '2026-10-15',
+      ...noDetails,
+      receivedPaise: 21_240_000,
+      tdsPercent: 10,
+    });
+  });
+
+  it('sends a foreign record with a blank fee and GST as 0', () => {
+    expect(
+      toInvoiceBody(
+        invoiceForm({
+          paid: true,
+          paidDate: '2026-10-15',
+          receivedAmount: '83000.50',
+          receiptRate: '83.456789',
+        }),
+        false
+      )
+    ).toMatchObject({
+      ...noDetails,
+      receivedPaise: 8_300_050,
+      receiptRate: 83.456789,
+      transferFeePaise: 0,
+      inwardGstPaise: 0,
     });
   });
 });
@@ -802,11 +944,14 @@ describe('toInvoiceFormValues', () => {
 
   it('opens on an invoice and its lines as text', () => {
     expect(toInvoiceFormValues(invoices[0])).toEqual({
+      projectId: '1',
       number: 'INV-001',
       description: 'October retainer',
       issueDate: '2026-10-01',
       dueDate: '2026-10-31',
+      paid: true,
       paidDate: '2026-10-12',
+      ...emptyPaymentDetails,
       periodStart: '2026-09-01',
       periodEnd: '2026-09-30',
       discountPercent: '0',
@@ -827,11 +972,43 @@ describe('toInvoiceFormValues', () => {
       ],
     });
     expect(toInvoiceFormValues(invoices[1])).toMatchObject({
+      projectId: '1',
       description: '',
       dueDate: '',
+      paid: false,
       paidDate: '',
       periodStart: '',
       periodEnd: '',
+    });
+  });
+
+  it('opens a paid invoice ticked, with every recorded detail as text', () => {
+    const [recorded] = invoiceRowsSchema.parse([
+      {
+        ...invoiceRows[0],
+        receivedPaise: 8_300_050,
+        tdsPercent: null,
+        receiptRate: 83.456789,
+        transferFeePaise: 25_000,
+        inwardGstPaise: 4_500,
+      },
+    ]);
+
+    expect(toInvoiceFormValues(recorded)).toMatchObject({
+      paid: true,
+      paidDate: '2026-10-12',
+      receivedAmount: '83000.50',
+      tdsPercent: '',
+      receiptRate: '83.456789',
+      transferFee: '250.00',
+      inwardGst: '45.00',
+    });
+  });
+
+  it('opens a paid invoice with nothing recorded ticked, with blank details', () => {
+    expect(toInvoiceFormValues(invoices[0])).toMatchObject({
+      paid: true,
+      ...emptyPaymentDetails,
     });
   });
 
@@ -850,10 +1027,108 @@ describe('toInvoiceFormValues', () => {
       const line = { ...values.lines[0], quantity: '1' };
       expect(invoiceMessages({ ...values, lines: [line] })).toEqual([]);
       expect(
-        toInvoiceBody({ ...values, lines: [line] }).lineItems[0].rateCents
+        toInvoiceBody({ ...values, lines: [line] }, false).lineItems[0]
+          .rateCents
       ).toBe(cents);
     }
   );
+});
+
+describe('duplicateToFormValues', () => {
+  const [source] = invoiceRowsSchema.parse([
+    {
+      ...invoiceRows[0],
+      discountPercent: 10,
+      taxRate: 18,
+      receivedPaise: 8_300_050,
+      tdsPercent: null,
+      receiptRate: 83.456789,
+      transferFeePaise: 25_000,
+      inwardGstPaise: 4_500,
+    },
+  ]);
+
+  it('copies the project, description, lines, discount and tax rate, and starts the dates from today', () => {
+    expect(duplicateToFormValues(source, '2026-12-06')).toEqual({
+      projectId: '1',
+      number: '',
+      description: 'October retainer',
+      issueDate: '2026-12-06',
+      dueDate: '2027-03-06',
+      periodStart: '',
+      periodEnd: '',
+      discountPercent: '10',
+      taxRate: '18',
+      paid: false,
+      paidDate: '',
+      ...emptyPaymentDetails,
+      lines: [
+        {
+          description: 'Asha Rao — Mobile',
+          headcount: '1',
+          quantity: '160',
+          rate: '150.00',
+        },
+        {
+          description: 'Ben Cho — Web',
+          headcount: '1',
+          quantity: '160',
+          rate: '75.00',
+        },
+      ],
+    });
+  });
+
+  it('does not copy the number, the period, the paid state or the payment details', () => {
+    expect(source.number).toBe('INV-001');
+    expect(source.paidDate).not.toBeNull();
+    expect(duplicateToFormValues(source, '2026-12-06')).toMatchObject({
+      number: '',
+      periodStart: '',
+      periodEnd: '',
+      paid: false,
+      paidDate: '',
+      receivedAmount: '',
+      receiptRate: '',
+      transferFee: '',
+      inwardGst: '',
+    });
+  });
+});
+
+describe('linesAreUntouched', () => {
+  const seeded = [
+    lineForm({ description: 'Fullstack Developer', quantity: '160' }),
+    lineForm({ description: 'Project Lead', quantity: '160' }),
+  ];
+
+  it('is true for the one blank line, whatever was seeded', () => {
+    expect(linesAreUntouched([{ ...blankLine }], seeded)).toBe(true);
+    expect(linesAreUntouched([{ ...blankLine }], [])).toBe(true);
+  });
+
+  it('is true for lines still equal to what was seeded', () => {
+    expect(
+      linesAreUntouched(
+        seeded.map((line) => ({ ...line })),
+        seeded
+      )
+    ).toBe(true);
+  });
+
+  it('is false once any field of any line was edited', () => {
+    const edited = seeded.map((line) => ({ ...line }));
+    edited[1] = { ...edited[1], rate: '99' };
+    expect(linesAreUntouched(edited, seeded)).toBe(false);
+    expect(linesAreUntouched([lineForm({ description: 'Typed' })], [])).toBe(
+      false
+    );
+  });
+
+  it('is false when a line was added or removed', () => {
+    expect(linesAreUntouched([...seeded, lineForm()], seeded)).toBe(false);
+    expect(linesAreUntouched([seeded[0]], seeded)).toBe(false);
+  });
 });
 
 describe('invoice rows with their lines', () => {
@@ -1291,7 +1566,8 @@ describe('Qty on a line', () => {
 
   it('sends the Qty as a number', () => {
     const body = toInvoiceBody(
-      invoiceForm({ lines: [lineForm({ headcount: '3' })] })
+      invoiceForm({ lines: [lineForm({ headcount: '3' })] }),
+      false
     );
 
     expect(body.lineItems).toEqual([
@@ -1342,13 +1618,14 @@ describe('the billing period in the invoice form', () => {
   it('sends both dates, or null for both', () => {
     expect(
       toInvoiceBody(
-        invoiceForm({ periodStart: '2026-09-01', periodEnd: '2026-09-30' })
+        invoiceForm({ periodStart: '2026-09-01', periodEnd: '2026-09-30' }),
+        false
       )
     ).toMatchObject({
       periodStart: '2026-09-01',
       periodEnd: '2026-09-30',
     });
-    expect(toInvoiceBody(invoiceForm())).toMatchObject({
+    expect(toInvoiceBody(invoiceForm(), false)).toMatchObject({
       periodStart: null,
       periodEnd: null,
     });
@@ -1360,22 +1637,28 @@ describe('the number in the invoice form', () => {
 
   it('is required when the project has no key, or when editing', () => {
     expect(
-      makeInvoiceFormSchema({ numberRequired: true }).safeParse(withoutNumber)
-        .success
+      makeInvoiceFormSchema({
+        numberRequired: true,
+        india: false,
+        projectRequired: false,
+      }).safeParse(withoutNumber).success
     ).toBe(false);
     expect(invoiceMessages(withoutNumber)).toEqual(['Number is required']);
   });
 
   it('may be empty when the server can number the invoice', () => {
     expect(
-      makeInvoiceFormSchema({ numberRequired: false }).safeParse(withoutNumber)
-        .success
+      makeInvoiceFormSchema({
+        numberRequired: false,
+        india: false,
+        projectRequired: false,
+      }).safeParse(withoutNumber).success
     ).toBe(true);
   });
 
   it('is sent as null when empty and as typed otherwise', () => {
-    expect(toInvoiceBody(withoutNumber).number).toBeNull();
-    expect(toInvoiceBody(invoiceForm({ number: 'INV-9' })).number).toBe(
+    expect(toInvoiceBody(withoutNumber, false).number).toBeNull();
+    expect(toInvoiceBody(invoiceForm({ number: 'INV-9' }), false).number).toBe(
       'INV-9'
     );
   });
@@ -1805,7 +2088,11 @@ describe('the tax rate in the invoice form', () => {
       result.success ? [] : result.error.issues.map((issue) => issue.path)
     ).toEqual([['taxRate']]);
 
-    const schema = makeInvoiceFormSchema({ numberRequired: false });
+    const schema = makeInvoiceFormSchema({
+      numberRequired: false,
+      india: false,
+      projectRequired: false,
+    });
     expect(
       schema.safeParse(invoiceForm({ number: '', taxRate: '' })).success
     ).toBe(false);
@@ -1815,12 +2102,16 @@ describe('the tax rate in the invoice form', () => {
   });
 
   it('is sent as a number, 0 included', () => {
-    expect(toInvoiceBody(invoiceForm({ taxRate: '18' })).taxRate).toBe(18);
-    expect(toInvoiceBody(invoiceForm({ taxRate: '7.50' })).taxRate).toBe(7.5);
-    expect(toInvoiceBody(invoiceForm({ taxRate: ' 12.25 ' })).taxRate).toBe(
-      12.25
+    expect(toInvoiceBody(invoiceForm({ taxRate: '18' }), false).taxRate).toBe(
+      18
     );
-    expect(toInvoiceBody(invoiceForm({ taxRate: '0' })).taxRate).toBe(0);
+    expect(toInvoiceBody(invoiceForm({ taxRate: '7.50' }), false).taxRate).toBe(
+      7.5
+    );
+    expect(
+      toInvoiceBody(invoiceForm({ taxRate: ' 12.25 ' }), false).taxRate
+    ).toBe(12.25);
+    expect(toInvoiceBody(invoiceForm({ taxRate: '0' }), false).taxRate).toBe(0);
   });
 
   it('opens on an invoice’s own tax rate as text, and on empty for a new invoice', () => {
@@ -1916,10 +2207,11 @@ describe('the discount in the invoice form', () => {
 
   it('sends the discount as a number, and an empty one as 0', () => {
     expect(
-      toInvoiceBody(invoiceForm({ discountPercent: '7.5' })).discountPercent
+      toInvoiceBody(invoiceForm({ discountPercent: '7.5' }), false)
+        .discountPercent
     ).toBe(7.5);
     expect(
-      toInvoiceBody(invoiceForm({ discountPercent: '' })).discountPercent
+      toInvoiceBody(invoiceForm({ discountPercent: '' }), false).discountPercent
     ).toBe(0);
   });
 
@@ -1932,7 +2224,11 @@ describe('the discount in the invoice form', () => {
   });
 
   it('is still checked when the number may be left to the server', () => {
-    const schema = makeInvoiceFormSchema({ numberRequired: false });
+    const schema = makeInvoiceFormSchema({
+      numberRequired: false,
+      india: false,
+      projectRequired: false,
+    });
 
     expect(
       schema.safeParse(invoiceForm({ number: '', discountPercent: '60' }))

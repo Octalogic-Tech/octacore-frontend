@@ -770,7 +770,8 @@ describe.skipIf(!base)(
               issueDate: '2026-10-01',
               lines: [lineFor('10.10')],
               ...fields,
-            })
+            }),
+            false
           ),
         });
 
@@ -843,7 +844,8 @@ describe.skipIf(!base)(
               issueDate: '2026-10-01',
               discountPercent: '12.25',
               lines: [lineFor('10.10')],
-            })
+            }),
+            false
           )
         );
         expect(edited.status).toBe(200);
@@ -889,7 +891,8 @@ describe.skipIf(!base)(
                   issueDate: '2026-10-01',
                   discountPercent: percent,
                   lines,
-                })
+                }),
+                false
               ),
             });
             expect(saved.status, `${rate} at ${percent}%`).toBe(201);
@@ -945,7 +948,8 @@ describe.skipIf(!base)(
                 issueDate: '2026-10-01',
                 discountPercent: percent,
                 lines,
-              })
+              }),
+              false
             ),
           });
           expect(saved.status, `${percent}%`).toBe(201);
@@ -1336,7 +1340,7 @@ describe.skipIf(!base)(
         });
         const created = await send('POST', '/invoices', {
           projectId: project.id,
-          ...toInvoiceBody(form),
+          ...toInvoiceBody(form, false),
         });
         expect(created.status).toBe(201);
         const invoice = unwrap(await json(created), invoiceRowSchema);
@@ -1390,7 +1394,7 @@ describe.skipIf(!base)(
 
         // Only the tax rate can be changed on an invoice; a currency or a rate in the body is ignored.
         const retaxed = await send('PATCH', `/invoices/${invoice.id}`, {
-          ...toInvoiceBody({ ...form, taxRate: '5' }),
+          ...toInvoiceBody({ ...form, taxRate: '5' }, false),
           currencyCode: 'USD',
           currencySymbol: '$',
           exchangeRate: 1,
@@ -1541,7 +1545,8 @@ describe.skipIf(!base)(
                     discountPercent: discount,
                     taxRate: tax,
                     lines,
-                  })
+                  }),
+                  false
                 ),
               });
               expect(saved.status, number).toBe(201);

@@ -25,6 +25,7 @@ import { formatMoney } from '@/features/expenses/money';
 import { useAllInvoices, useProjects } from '@/features/projects/api';
 import { useInvoiceActions } from '@/features/projects/invoice-actions';
 import { InvoiceFormDialog } from '@/features/projects/invoice-form-dialog';
+import { ReceivedCell } from '@/features/projects/invoice-received-cell';
 import { invoicesToCsv } from './csv';
 import {
   STATUS_LABELS,
@@ -75,10 +76,12 @@ export function InvoicesPage() {
   const projects = useProjects();
   const [filters, setFilters] = useState<InvoiceFilters>(defaultFilters);
   const actions = useInvoiceActions(FALLBACK_FOCUS_ID);
-  // Closing only clears `open`, so the form keeps its invoice (and project) while it fades out.
-  const [editing, setEditing] = useState<{
+  // Closing only clears `open`, so the form keeps its invoice (and project) while it fades out. `invoice` is the one
+  // being edited, `duplicateOf` the one a new invoice is being copied from.
+  const [invoiceForm, setInvoiceForm] = useState<{
     open: boolean;
     invoice?: InvoiceListRow;
+    duplicateOf?: InvoiceListRow;
   }>({ open: false });
   // Read each render, so an invoice turns overdue at midnight without a reload.
   const today = localToday();
@@ -99,10 +102,6 @@ export function InvoicesPage() {
     [projectList, filters.clientId]
   );
   const inverted = isRangeInverted(filters);
-  // The form is set up from the invoice's own project: its billing type decides whether lines are hours or units.
-  const editingProject = projectList.find(
-    (project) => project.id === editing.invoice?.projectId
-  );
 
   function update(patch: Partial<InvoiceFilters>) {
     setFilters((current) => ({ ...current, ...patch }));
@@ -122,7 +121,11 @@ export function InvoicesPage() {
 
   return (
     <>
-      <PageHeader title="Invoices" />
+      <PageHeader title="Invoices">
+        <Button id="add-invoice" onClick={() => setInvoiceForm({ open: true })}>
+          Add invoice
+        </Button>
+      </PageHeader>
 
       <div className="mb-4 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-5">
         <Field label="Status" htmlFor="invoices-status">
@@ -250,6 +253,7 @@ export function InvoicesPage() {
                     <TableHead>Issued</TableHead>
                     <TableHead>Due</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
+                    <TableHead className="text-right">Received</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
@@ -282,13 +286,21 @@ export function InvoicesPage() {
                       <TableCell className="tabular text-right">
                         {formatMoney(invoice.totalCents, invoice)}
                       </TableCell>
+                      <TableCell className="text-right">
+                        <ReceivedCell invoice={invoice} />
+                      </TableCell>
                       <TableCell>
                         <StatusBadge invoice={invoice} today={today} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-right">
-                        {actions.rowActions(invoice, () =>
-                          setEditing({ open: true, invoice })
-                        )}
+                        {actions.rowActions(invoice, {
+                          onEdit: () => setInvoiceForm({ open: true, invoice }),
+                          onDuplicate: () =>
+                            setInvoiceForm({
+                              open: true,
+                              duplicateOf: invoice,
+                            }),
+                        })}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -309,20 +321,16 @@ export function InvoicesPage() {
 
       {actions.dialogs}
 
-      {editing.invoice ? (
-        <InvoiceFormDialog
-          open={editing.open}
-          onOpenChange={(open) =>
-            setEditing((current) => ({ ...current, open }))
-          }
-          projectId={editing.invoice.projectId}
-          invoice={editing.invoice}
-          billingType={editingProject?.billingType}
-          projectKey={editingProject?.key || undefined}
-          projectDiscountPercent={editingProject?.discountPercent}
-          fallbackFocusId={FALLBACK_FOCUS_ID}
-        />
-      ) : null}
+      {/* Adding has no invoice and no project: the form opens empty and the person picks the project. */}
+      <InvoiceFormDialog
+        open={invoiceForm.open}
+        onOpenChange={(open) =>
+          setInvoiceForm((current) => ({ ...current, open }))
+        }
+        invoice={invoiceForm.invoice}
+        duplicateOf={invoiceForm.duplicateOf}
+        fallbackFocusId={FALLBACK_FOCUS_ID}
+      />
     </>
   );
 }

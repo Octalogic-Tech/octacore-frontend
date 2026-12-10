@@ -347,7 +347,9 @@ describe('core', () => {
     });
     cy.get('[role="dialog"]').should('not.exist');
     cy.contains('[role="tab"]', 'Invoices').click();
-    cy.get('button[aria-label="Preview INV-001"]').click();
+    // Each invoice's actions are in one menu on its row.
+    cy.get('button[aria-label="Actions for INV-001"]').click();
+    cy.contains('[role="menuitem"]', 'Preview').click();
     cy.get('[role="dialog"]').within(() => {
       cy.get('iframe[title="Invoice INV-001"]')
         .should('have.attr', 'src')
@@ -355,7 +357,8 @@ describe('core', () => {
     });
     cy.get('[role="dialog"]').find('button[aria-label="Close"]').click();
     cy.get('[role="dialog"]').should('not.exist');
-    cy.get('button[aria-label="Email INV-001"]').click();
+    cy.get('button[aria-label="Actions for INV-001"]').click();
+    cy.contains('[role="menuitem"]', 'Email').click();
     cy.get('[role="dialog"]').within(() => {
       cy.get('#email-to').should('have.value', 'michael@example.com');
       cy.contains('button', 'Cancel').click();

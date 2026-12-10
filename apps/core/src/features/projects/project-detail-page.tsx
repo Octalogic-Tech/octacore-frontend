@@ -32,6 +32,7 @@ import {
 } from './api';
 import { useInvoiceActions } from './invoice-actions';
 import { InvoiceFormDialog } from './invoice-form-dialog';
+import { ReceivedCell } from './invoice-received-cell';
 import { ProjectFormDialog } from './project-form-dialog';
 import { ProjectOverview } from './project-overview';
 import { ProjectStatusBadge } from './project-status-badge';
@@ -99,6 +100,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
   const [invoiceForm, setInvoiceForm] = useState<{
     open: boolean;
     invoice?: InvoiceRow;
+    duplicateOf?: InvoiceRow;
   }>({ open: false });
   const [deletingProject, setDeletingProject] = useState(false);
 
@@ -201,6 +203,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                         <TableHead>Issued</TableHead>
                         <TableHead>Due</TableHead>
                         <TableHead className="text-right">Amount</TableHead>
+                        <TableHead className="text-right">Received</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead className="text-right">Actions</TableHead>
                       </TableRow>
@@ -229,6 +232,9 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                           <TableCell className="tabular text-right">
                             {formatMoney(invoice.totalCents, invoice)}
                           </TableCell>
+                          <TableCell className="text-right">
+                            <ReceivedCell invoice={invoice} />
+                          </TableCell>
                           <TableCell>
                             {invoice.paidDate ? (
                               <Badge variant="outline">
@@ -239,9 +245,15 @@ function ProjectDetail({ projectId }: { projectId: number }) {
                             )}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-right">
-                            {actions.rowActions(invoice, (row) =>
-                              setInvoiceForm({ open: true, invoice: row })
-                            )}
+                            {actions.rowActions(invoice, {
+                              onEdit: (row) =>
+                                setInvoiceForm({ open: true, invoice: row }),
+                              onDuplicate: (row) =>
+                                setInvoiceForm({
+                                  open: true,
+                                  duplicateOf: row,
+                                }),
+                            })}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -275,9 +287,7 @@ function ProjectDetail({ projectId }: { projectId: number }) {
         }
         projectId={projectId}
         invoice={invoiceForm.invoice}
-        billingType={data?.billingType}
-        projectKey={data?.key || undefined}
-        projectDiscountPercent={data?.discountPercent}
+        duplicateOf={invoiceForm.duplicateOf}
         fallbackFocusId="add-invoice"
       />
 
