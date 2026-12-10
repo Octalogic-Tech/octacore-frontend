@@ -7,10 +7,12 @@ import { localToday } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useLeaves } from './api';
 import {
+  dayOfLeave,
   gridWindow,
   leavesOn,
   monthGrid,
   monthLabel,
+  shiftDays,
   shiftMonth,
   shortName,
   weekdayOf,
@@ -20,9 +22,10 @@ import { HOLIDAY_COLOURS } from './holiday-colours';
 import {
   NO_ACTIVE_PROJECT,
   OTHER_COLOUR,
+  approvedFill,
+  highlightFill,
   legendKeyOf,
   legendOf,
-  projectCode,
   type LegendEntry,
 } from './project-colours';
 import { LEAVE_TYPES, type LeaveRow } from './schema';
@@ -32,6 +35,9 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const DEFAULT_WORKING_WEEKDAYS = [1, 2, 3, 4, 5];
 // More people than this on one day are folded into "+n more".
 const PER_DAY = 3;
+// The longest a leave can run, first day to last (the service refuses more): how far back from the first day shown a
+// leave in view may have started.
+const LONGEST_LEAVE_DAYS = 365;
 
 const typeLabel = (leave: LeaveRow) =>
   LEAVE_TYPES.find((type) => type.value === leave.leaveType)?.label ??
@@ -39,9 +45,18 @@ const typeLabel = (leave: LeaveRow) =>
 
 /** "Ada L. · Casual", with " · ½" for a half day. */
 const chipText = (leave: LeaveRow) =>
-  `${shortName(leave.person.name)} · ${typeLabel(leave)}${
-    leave.dayPart === 'full' ? '' : ' · ½'
+  `${shortName(leave.person.name)} ·\u00a0${typeLabel(leave)}${
+    leave.dayPart === 'full' ? '' : ' ·\u00a0½'
   }`;
+
+/** What a chip says when the mouse rests on it: the reason, then the project. "Reason: Dentist\nProject: Website". */
+const hoverOf = (leave: LeaveRow, projectName: string | null) =>
+  [
+    `Reason: ${leave.reason || 'none given'}`,
+    projectName ? `Project: ${projectName}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
 
 interface LeaveCalendarProps {
   /** The month to open on, `YYYY-MM`; this month by default. */
@@ -63,11 +78,21 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
   const window = useMemo(() => gridWindow(month), [month]);
   const weeks = useMemo(() => monthGrid(month), [month]);
   const leaves = useLeaves(window);
-  const holidays = useHolidays(window);
+  // The holidays from as far back as a leave in view may have started: its "day 3/5" counts the holidays since.
+  const holidays = useHolidays(
+    useMemo(
+      () => ({
+        from: shiftDays(window.from, -LONGEST_LEAVE_DAYS),
+        to: window.to,
+      }),
+      [window]
+    )
+  );
   const projects = useProjects();
   const config = useConfig();
 
   const working = config.data?.workingWeekdays ?? DEFAULT_WORKING_WEEKDAYS;
+  const today = localToday();
   const holidayOn = useMemo(
     () =>
       new Map(
@@ -75,12 +100,17 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
       ),
     [holidays.data]
   );
-  const legend = useMemo(() => legendOf(projects.data ?? []), [projects.data]);
-  const projectById = useMemo(
+  // The days a leave leaves out when it counts its days: the public holidays only, an optional one is taken as leave.
+  const publicHolidays = useMemo(
     () =>
-      new Map((projects.data ?? []).map((project) => [project.id, project])),
-    [projects.data]
+      new Set(
+        (holidays.data ?? [])
+          .filter((holiday) => holiday.holidayType === 'public')
+          .map((holiday) => holiday.holidayDate)
+      ),
+    [holidays.data]
   );
+  const legend = useMemo(() => legendOf(projects.data ?? []), [projects.data]);
   const shown = useMemo(
     () =>
       (leaves.data ?? []).filter(
@@ -96,21 +126,13 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
       return next;
     });
 
-  /** The colour bar and the code of a leave's project, and its name, for the mark on the calendar. */
-  const markOf = (leave: LeaveRow) => {
-    const entry = legend.find((item) => item.id === leave.projectId);
-    return {
-      colour: entry?.colour ?? OTHER_COLOUR,
-      name: leave.project?.name ?? null,
-      code: leave.project
-        ? entry?.code ??
-          projectCode({
-            key: projectById.get(leave.project.id)?.key ?? '',
-            name: leave.project.name,
-          })
-        : null,
-    };
-  };
+  /** The colour of a leave's project, and its name, for the card on the calendar. */
+  const markOf = (leave: LeaveRow) => ({
+    colour:
+      legend.find((item) => item.id === leave.projectId)?.colour ??
+      OTHER_COLOUR,
+    name: leave.project?.name ?? null,
+  });
 
   return (
     <>
@@ -183,9 +205,11 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
                           a.person.name.localeCompare(b.person.name)
                         );
                         const hidden = people.slice(PER_DAY);
+                        const isToday = date === today;
                         return (
                           <td
                             key={date}
+                            aria-current={isToday ? 'date' : undefined}
                             // A holiday tints its whole day box, over the shading of a day not worked.
                             style={
                               holiday
@@ -198,68 +222,120 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
                             className={cn(
                               'h-28 border-l border-rule p-1.5 align-top first:border-l-0',
                               notWorked && 'bg-secondary',
-                              !inMonth && 'text-navy-80'
+                              !inMonth && 'text-navy-80',
+                              // Today: the box is outlined (inside, so the grid keeps its lines) and its
+                              // number is set on navy.
+                              isToday &&
+                                'outline outline-2 -outline-offset-2 outline-navy'
                             )}
                           >
-                            <div className="tabular flex items-baseline justify-between gap-1">
+                            {/* The date number and, on a holiday, its name on the same line. */}
+                            <div className="tabular flex min-w-0 items-baseline gap-1.5">
                               <span
-                                className={
-                                  inMonth ? 'font-semibold' : undefined
-                                }
+                                className={cn(
+                                  'shrink-0',
+                                  inMonth && 'font-semibold',
+                                  isToday && 'bg-navy px-1 text-on-navy'
+                                )}
                               >
                                 {Number(date.slice(8))}
                               </span>
+                              {isToday ? (
+                                <span className="sr-only">Today</span>
+                              ) : null}
                               {notWorked ? (
                                 <span className="sr-only">
                                   Not a working day
                                 </span>
                               ) : null}
+                              {holiday ? (
+                                <>
+                                  {/* One truncating span: a narrow box cuts "optional" before the name. */}
+                                  <span
+                                    title={
+                                      holiday.holidayType === 'optional'
+                                        ? `${holiday.name} (optional)`
+                                        : holiday.name
+                                    }
+                                    className="min-w-0 truncate text-[0.75rem] font-semibold"
+                                  >
+                                    {holiday.name}
+                                    {holiday.holidayType === 'optional' ? (
+                                      <span className="ml-1 font-normal">
+                                        optional
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  {holiday.holidayType === 'public' ? (
+                                    <span className="sr-only">
+                                      (public holiday)
+                                    </span>
+                                  ) : null}
+                                </>
+                              ) : null}
                             </div>
-                            {holiday ? (
-                              <p className="font-semibold">
-                                {holiday.name}
-                                {holiday.holidayType === 'optional' ? (
-                                  <span className="ml-1 font-normal">
-                                    optional
-                                  </span>
-                                ) : (
-                                  <span className="sr-only">
-                                    {' '}
-                                    (public holiday)
-                                  </span>
-                                )}
-                              </p>
-                            ) : null}
-                            <ul className="mt-1 grid gap-1">
+                            <ul className="mt-1 grid grid-cols-[minmax(0,1fr)] gap-1">
                               {people.slice(0, PER_DAY).map((leave) => {
                                 const mark = markOf(leave);
+                                const count = dayOfLeave(
+                                  leave,
+                                  date,
+                                  working,
+                                  publicHolidays
+                                );
                                 return (
                                   <li
                                     key={leave.id}
-                                    title={mark.name ?? undefined}
+                                    // What the mouse finds on resting here: why, and which project.
+                                    title={hoverOf(leave, mark.name)}
+                                    // Approved: a very light wash of the project's colour. Pending: dashed
+                                    // and empty, so what is still to be decided never looks settled.
+                                    style={
+                                      leave.leaveStatus === 'approved'
+                                        ? {
+                                            backgroundColor: approvedFill(
+                                              mark.colour
+                                            ),
+                                          }
+                                        : undefined
+                                    }
                                     className={cn(
-                                      'flex border border-navy',
-                                      leave.leaveStatus === 'pending' &&
-                                        'border-dashed'
+                                      'flex border',
+                                      leave.leaveStatus === 'pending'
+                                        ? 'border-dashed border-navy-80'
+                                        : 'border-rule'
                                     )}
                                   >
                                     <span
                                       aria-hidden="true"
                                       data-colour-bar
-                                      className="w-1.5 shrink-0"
+                                      className="w-1 shrink-0"
                                       style={{ backgroundColor: mark.colour }}
                                     />
-                                    <span className="min-w-0 px-1.5 py-0.5">
-                                      {chipText(leave)}
-                                      {mark.code ? (
-                                        <span className="tabular ml-1.5 font-semibold text-navy-80">
-                                          {mark.code}
-                                        </span>
-                                      ) : null}
+                                    <div className="grid min-w-0 flex-1 gap-0.5 px-1.5 py-1 text-[0.75rem] leading-snug">
+                                      <p className="flex flex-wrap items-baseline justify-between gap-x-2">
+                                        <span>{chipText(leave)}</span>
+                                        {count ? (
+                                          <span className="tabular">
+                                            {`Day ${count.day}/${count.of}`}
+                                          </span>
+                                        ) : null}
+                                      </p>
                                       {mark.name ? (
-                                        <span className="sr-only">
-                                          , project {mark.name}
-                                        </span>
+                                        // The one thing highlighted on a card: the project's name.
+                                        <p className="truncate">
+                                          <span
+                                            data-project-name
+                                            className="px-1 font-semibold"
+                                            style={{
+                                              backgroundColor: highlightFill(
+                                                mark.colour
+                                              ),
+                                            }}
+                                          >
+                                            {mark.name}
+                                          </span>
+                                        </p>
                                       ) : null}
                                       {leave.leaveStatus === 'pending' ? (
                                         <span className="sr-only">
@@ -267,7 +343,7 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
                                           (pending)
                                         </span>
                                       ) : null}
-                                    </span>
+                                    </div>
                                   </li>
                                 );
                               })}
@@ -276,7 +352,7 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
                                   title={hidden
                                     .map((leave) => leave.person.name)
                                     .join(', ')}
-                                  className="px-1.5 text-navy-80"
+                                  className="px-1.5 text-[0.75rem] text-navy-80"
                                 >
                                   +{hidden.length} more
                                   <span className="sr-only">
@@ -305,8 +381,13 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
             </QueryBoundary>
           </div>
           <div className="mt-3 grid gap-1 text-small text-navy-80">
-            <p>Dashed: pending. Shaded: not a working day.</p>
-            <p>The bar and code on each name are the project.</p>
+            <p>
+              Coloured fill: approved. Dashed, no fill: pending. Shaded: not a
+              working day. Outlined: today.
+            </p>
+            <p>
+              The bar, fill and highlighted name on each card are the project.
+            </p>
             <p className="flex flex-wrap items-center gap-x-5 gap-y-1">
               <KeySwatch
                 colour={HOLIDAY_COLOURS.public}
@@ -337,7 +418,7 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
               <p className="mb-2 mt-1 text-small text-navy-80">
                 Choose projects to see only their people.
               </p>
-              <ul className="grid gap-1">
+              <ul className="grid grid-cols-[minmax(0,1fr)] gap-1">
                 {legend.map((entry) => (
                   <li key={entry.key}>
                     <LegendButton

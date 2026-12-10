@@ -1,8 +1,10 @@
 import {
+  dayOfLeave,
   gridWindow,
   leavesOn,
   monthGrid,
   monthLabel,
+  shiftDays,
   shiftMonth,
   shortName,
   weekdayOf,
@@ -123,5 +125,90 @@ describe('leavesOn', () => {
       { ...leaveRows[1], leaveStatus: 'cancelled' },
     ]);
     expect(leavesOn('2026-03-12', cancelled)).toEqual([]);
+  });
+});
+
+describe('shiftDays', () => {
+  it('moves a day by days, over month and year ends and back, as the calendar writes it', () => {
+    expect(shiftDays('2026-11-30', -365)).toBe('2025-11-30');
+    expect(shiftDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(shiftDays('2027-03-01', -1)).toBe('2027-02-28');
+    expect(shiftDays('2026-12-16', 0)).toBe('2026-12-16');
+  });
+});
+
+describe('dayOfLeave', () => {
+  const MON_TO_FRI = [1, 2, 3, 4, 5];
+  const none = new Set<string>();
+
+  it('says which of its days a date is: day 1 of 3 to day 3 of 3', () => {
+    const leave = { startDate: '2026-12-16', days: 3 };
+    expect(dayOfLeave(leave, '2026-12-16', MON_TO_FRI, none)).toEqual({
+      day: 1,
+      of: 3,
+    });
+    expect(dayOfLeave(leave, '2026-12-17', MON_TO_FRI, none)).toEqual({
+      day: 2,
+      of: 3,
+    });
+    expect(dayOfLeave(leave, '2026-12-18', MON_TO_FRI, none)).toEqual({
+      day: 3,
+      of: 3,
+    });
+  });
+
+  it('says nothing for a leave of one day or a half day: there is no day to count', () => {
+    expect(
+      dayOfLeave(
+        { startDate: '2026-12-16', days: 1 },
+        '2026-12-16',
+        MON_TO_FRI,
+        none
+      )
+    ).toBeNull();
+    expect(
+      dayOfLeave(
+        { startDate: '2026-12-16', days: 0.5 },
+        '2026-12-16',
+        MON_TO_FRI,
+        none
+      )
+    ).toBeNull();
+  });
+
+  it('counts working days only: a weekend inside the leave has no number and takes none', () => {
+    // Friday the 18th to Tuesday the 22nd: three working days, with a Saturday and a Sunday between.
+    const leave = { startDate: '2026-12-18', days: 3 };
+    expect(dayOfLeave(leave, '2026-12-18', MON_TO_FRI, none)?.day).toBe(1);
+    expect(dayOfLeave(leave, '2026-12-19', MON_TO_FRI, none)).toBeNull();
+    expect(dayOfLeave(leave, '2026-12-20', MON_TO_FRI, none)).toBeNull();
+    expect(dayOfLeave(leave, '2026-12-21', MON_TO_FRI, none)?.day).toBe(2);
+    expect(dayOfLeave(leave, '2026-12-22', MON_TO_FRI, none)?.day).toBe(3);
+  });
+
+  it('follows the company’s working days: a Saturday counts when it is worked', () => {
+    const leave = { startDate: '2026-12-18', days: 3 };
+    const sixDays = [1, 2, 3, 4, 5, 6];
+    expect(dayOfLeave(leave, '2026-12-19', sixDays, none)?.day).toBe(2);
+    expect(dayOfLeave(leave, '2026-12-20', sixDays, none)).toBeNull();
+  });
+
+  it('leaves a public holiday out, as the service does when it counts the days', () => {
+    // Thursday the 24th to Tuesday the 29th with Christmas on the Friday: the 24th, the 28th and the 29th.
+    const leave = { startDate: '2026-12-24', days: 3 };
+    const christmas = new Set(['2026-12-25']);
+    expect(dayOfLeave(leave, '2026-12-24', MON_TO_FRI, christmas)?.day).toBe(1);
+    expect(dayOfLeave(leave, '2026-12-25', MON_TO_FRI, christmas)).toBeNull();
+    expect(dayOfLeave(leave, '2026-12-28', MON_TO_FRI, christmas)?.day).toBe(2);
+    expect(dayOfLeave(leave, '2026-12-29', MON_TO_FRI, christmas)?.day).toBe(3);
+  });
+
+  it('never numbers past the days the leave was saved with', () => {
+    // Saved as two days, since a holiday was on the 30th then; the holiday is gone, so the count reaches three.
+    const leave = { startDate: '2026-12-28', days: 2 };
+    expect(dayOfLeave(leave, '2026-12-30', MON_TO_FRI, none)).toEqual({
+      day: 2,
+      of: 2,
+    });
   });
 });

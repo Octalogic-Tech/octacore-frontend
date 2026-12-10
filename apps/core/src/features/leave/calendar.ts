@@ -46,6 +46,12 @@ export function gridWindow(month: string): { from: string; to: string } {
   return { from: weeks[0][0].date, to: weeks[weeks.length - 1][6].date };
 }
 
+/** The day `by` days from `iso` (negative for earlier): `YYYY-MM-DD`. */
+export function shiftDays(iso: string, by: number): string {
+  const [year, month, day] = iso.split('-').map(Number);
+  return isoOf(new Date(year, month - 1, day + by));
+}
+
 /** The month `by` months from this one (negative for earlier): `YYYY-MM`. */
 export function shiftMonth(month: string, by: number): string {
   const [year, number] = partsOf(month);
@@ -91,4 +97,26 @@ export function leavesOn(
       leave.startDate <= date &&
       date <= leave.endDate
   );
+}
+
+/**
+ * Which of its days a leave is on at `date`: day 2 of 3. Only working days are numbered, the way the service counts a
+ * leave's days: a day the company does not work, and a public holiday, are in the leave's span but are not one of its
+ * days, so they have no number (null) and take none. A leave of a day or less has no day to count (null). The number
+ * stops at the days the leave was saved with, in case a holiday has been removed since.
+ */
+export function dayOfLeave(
+  leave: Pick<LeaveRow, 'startDate' | 'days'>,
+  date: string,
+  working: readonly number[],
+  publicHolidays: ReadonlySet<string>
+): { day: number; of: number } | null {
+  if (leave.days <= 1) return null;
+  const counts = (day: string) =>
+    working.includes(weekdayOf(day)) && !publicHolidays.has(day);
+  if (!counts(date)) return null;
+  let day = 0;
+  for (let at = leave.startDate; at <= date; at = shiftDays(at, 1))
+    if (counts(at)) day += 1;
+  return { day: Math.min(day, leave.days), of: leave.days };
 }

@@ -19,7 +19,12 @@ import { projectRows, projectsEnvelope } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
 import { monthLabel } from './calendar';
 import { HOLIDAY_COLOURS } from './holiday-colours';
-import { OTHER_COLOUR, PROJECT_COLOURS } from './project-colours';
+import {
+  OTHER_COLOUR,
+  PROJECT_COLOURS,
+  approvedFill,
+  highlightFill,
+} from './project-colours';
 import { LeaveCalendar } from './leave-calendar';
 
 vi.mock('@/lib/core-api', async (importOriginal) => ({
@@ -61,7 +66,7 @@ beforeEach(() => {
 });
 
 describe('LeaveCalendar', () => {
-  it('shows the month in words and asks for the leaves and holidays of the visible weeks only', async () => {
+  it('shows the month in words and asks for the leaves of the visible weeks and the holidays from a year before them', async () => {
     renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
     expect(
       await screen.findByRole('heading', { name: 'December 2026' })
@@ -69,7 +74,11 @@ describe('LeaveCalendar', () => {
     await grid();
     const window = { params: { from: '2026-11-30', to: '2027-01-03' } };
     expect(coreApi.get).toHaveBeenCalledWith('/leaves', window);
-    expect(coreApi.get).toHaveBeenCalledWith('/holidays', window);
+    // The holidays from a year before the first day shown: a leave of up to a year may have started that long ago, and
+    // its day numbers count the holidays since.
+    expect(coreApi.get).toHaveBeenCalledWith('/holidays', {
+      params: { from: '2025-11-30', to: '2027-01-03' },
+    });
   });
 
   it('shows a leave on each day it takes, and names the person briefly with the type', async () => {
@@ -216,11 +225,13 @@ describe('LeaveCalendar', () => {
     expect(more).toHaveTextContent('Di D (pending)');
   });
 
-  it('says in words what a dashed chip and a shaded day mean', async () => {
+  it('says in words what a filled chip, a dashed chip and a shaded day mean', async () => {
     renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
     await grid();
     expect(
-      screen.getByText('Dashed: pending. Shaded: not a working day.')
+      screen.getByText(
+        'Coloured fill: approved. Dashed, no fill: pending. Shaded: not a working day. Outlined: today.'
+      )
     ).toBeInTheDocument();
   });
 
@@ -319,7 +330,7 @@ describe('LeaveCalendar: the projects at its right', () => {
     });
   });
 
-  it('marks each person on the calendar with their project’s colour and code', async () => {
+  it('marks each person on the calendar with their project’s colour and name', async () => {
     renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
     const table = await grid();
     const chipOf = async (text: RegExp) =>
@@ -329,13 +340,37 @@ describe('LeaveCalendar: the projects at its right', () => {
     expect(grace.querySelector('[data-colour-bar]')).toHaveStyle({
       backgroundColor: PROJECT_COLOURS[0],
     });
-    expect(within(grace).getByText('WEB')).toBeInTheDocument();
+    expect(within(grace).getByText('Website')).toBeInTheDocument();
 
     const bea = await chipOf(/Bea C\./);
     expect(bea.querySelector('[data-colour-bar]')).toHaveStyle({
       backgroundColor: PROJECT_COLOURS[1],
     });
-    expect(within(bea).getByText('BIL')).toBeInTheDocument();
+    expect(within(bea).getByText('Billing')).toBeInTheDocument();
+  });
+
+  it('fills an approved leave with its project’s colour, and leaves a pending one unfilled and dashed', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    const chipOf = async (text: RegExp) =>
+      (await table.findByText(text)).closest('li') as HTMLElement;
+
+    const bea = await chipOf(/Bea C\./);
+    expect(bea).toHaveStyle({
+      backgroundColor: approvedFill(PROJECT_COLOURS[1]),
+    });
+    const grace = await chipOf(/Grace H\./);
+    expect(grace.style.backgroundColor).toBe('');
+    expect(grace).toHaveClass('border-dashed');
+  });
+
+  it('fills an approved leave on no active project with the neutral colour', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    const ada = (await table.findAllByText('Ada L. · Casual'))[0].closest(
+      'li'
+    ) as HTMLElement;
+    expect(ada).toHaveStyle({ backgroundColor: approvedFill(OTHER_COLOUR) });
   });
 
   it('says the project in words too, for anyone who cannot tell the colours apart', async () => {
@@ -345,7 +380,50 @@ describe('LeaveCalendar: the projects at its right', () => {
       'li'
     ) as HTMLElement;
     expect(grace).toHaveTextContent('Website');
-    expect(grace).toHaveAttribute('title', 'Website');
+    expect(grace.getAttribute('title')).toContain('Project: Website');
+  });
+
+  it('highlights the project name on a card, and nothing else', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    const bea = (await table.findByText(/Bea C\./)).closest(
+      'li'
+    ) as HTMLElement;
+
+    const names = bea.querySelectorAll('[data-project-name]');
+    expect(names).toHaveLength(1);
+    expect(names[0]).toHaveTextContent('Billing');
+    expect(names[0]).toHaveStyle({
+      backgroundColor: highlightFill(PROJECT_COLOURS[1]),
+    });
+    // Bold is the project name's alone: the person, the kind of leave and the day count are plain.
+    expect(bea.querySelectorAll('.font-semibold')).toHaveLength(1);
+    expect(bea.querySelector('.font-semibold')).toBe(names[0]);
+  });
+
+  it('shows the reason, and the project, when the mouse rests on a leave', async () => {
+    serve([
+      pendingLeaveRow,
+      { ...adaThreeDays, reason: null },
+      {
+        ...adaThreeDays,
+        id: 21,
+        personId: 3,
+        person: { id: 3, name: 'Eve R' },
+      },
+    ]);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    const titleOf = async (text: RegExp | string, at = 0) =>
+      (await table.findAllByText(text))[at]
+        .closest('li')
+        ?.getAttribute('title');
+
+    expect(await titleOf(/Grace H\./)).toBe(
+      'Reason: Dentist\nProject: Website'
+    );
+    expect(await titleOf(/Eve R\./)).toBe('Reason: Family wedding');
+    expect(await titleOf('Ada L. · Casual')).toBe('Reason: none given');
   });
 
   it('marks a leave on a project that is not active, or on none, in the neutral colour', async () => {
@@ -357,15 +435,15 @@ describe('LeaveCalendar: the projects at its right', () => {
     expect(dan.querySelector('[data-colour-bar]')).toHaveStyle({
       backgroundColor: OTHER_COLOUR,
     });
-    // It still says which project, by its code (Mobile app has no key).
-    expect(within(dan).getByText('MOB')).toBeInTheDocument();
+    // It still says which project, by its name.
+    expect(within(dan).getByText('Mobile app')).toBeInTheDocument();
     const ada = (await table.findAllByText('Ada L. · Casual'))[0].closest(
       'li'
     ) as HTMLElement;
     expect(ada.querySelector('[data-colour-bar]')).toHaveStyle({
       backgroundColor: OTHER_COLOUR,
     });
-    expect(within(ada).queryByText(/^[A-Z]{3}$/)).not.toBeInTheDocument();
+    expect(ada.querySelector('[data-project-name]')).toBeNull();
   });
 
   it('shows only a project’s people when it is chosen in the legend, and everyone again when it is let go', async () => {
@@ -464,7 +542,9 @@ describe('LeaveCalendar: the projects at its right', () => {
     renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
     await grid();
     expect(
-      screen.getByText(/the bar and code on each name are the project/i)
+      screen.getByText(
+        /the bar, fill and highlighted name on each card are the project/i
+      )
     ).toBeInTheDocument();
   });
 });
@@ -497,6 +577,43 @@ describe('LeaveCalendar: public and optional holidays', () => {
     expect(await dayBox('Christmas')).toHaveStyle({
       backgroundColor: HOLIDAY_COLOURS.public,
     });
+  });
+
+  it('puts the holiday name on the same line as the date number, and the word optional after it', async () => {
+    serveHolidays([holidayRows[1], optionalHolidayRow]);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const box = await dayBox('Christmas Eve');
+
+    const line = within(box).getByText('24').parentElement as HTMLElement;
+    expect(line).toContainElement(within(box).getByText('Christmas Eve'));
+    expect(line).toContainElement(within(box).getByText('optional'));
+    // Its whole name and kind are on hover, though a narrow box cuts the end of the line.
+    expect(within(box).getByText('Christmas Eve').getAttribute('title')).toBe(
+      'Christmas Eve (optional)'
+    );
+    const christmas = await dayBox('Christmas');
+    expect(within(christmas).getByText('25').parentElement).toContainElement(
+      within(christmas).getByText('Christmas')
+    );
+  });
+
+  it('keeps a long holiday name to its line, and its full name on hover', async () => {
+    serveHolidays([
+      {
+        ...holidayRows[1],
+        name: 'Christmas Day, a public holiday of the company',
+      },
+    ]);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const name = await (
+      await grid()
+    ).findByText('Christmas Day, a public holiday of the company');
+
+    expect(name).toHaveClass('truncate');
+    expect(name).toHaveAttribute(
+      'title',
+      'Christmas Day, a public holiday of the company'
+    );
   });
 
   it('fills the box of an optional holiday in another tint, and says in words that it is optional', async () => {
@@ -534,5 +651,112 @@ describe('LeaveCalendar: public and optional holidays', () => {
     expect(
       screen.getByText('Optional holiday: people may be away')
     ).toBeInTheDocument();
+  });
+});
+
+describe('LeaveCalendar: day X of Y', () => {
+  const dayMarks = (table: ReturnType<typeof within>) =>
+    table.queryAllByText(/^Day \d+\/\d+$/).map((mark) => mark.textContent);
+
+  it('numbers each day of a leave of several days, and leaves a half day alone', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    await table.findAllByText('Ada L. · Casual');
+
+    // Ada's three days from Wednesday the 16th; Grace's half day has no day to count.
+    expect(dayMarks(table)).toEqual(['Day 1/3', 'Day 2/3', 'Day 3/3']);
+    const grace = (await table.findByText(/Grace H\./)).closest(
+      'li'
+    ) as HTMLElement;
+    expect(within(grace).queryByText(/^Day /)).not.toBeInTheDocument();
+  });
+
+  it('numbers the working days only: not a weekend, nor a public holiday, inside the leave', async () => {
+    // Thursday the 24th to Tuesday the 29th, over Christmas (Friday) and a weekend: six boxes, three working days.
+    serve([
+      {
+        ...adaThreeDays,
+        startDate: '2026-12-24',
+        endDate: '2026-12-29',
+        days: 3,
+      },
+    ]);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    await waitFor(() =>
+      expect(table.getAllByText('Ada L. · Casual')).toHaveLength(6)
+    );
+
+    expect(dayMarks(table)).toEqual(['Day 1/3', 'Day 2/3', 'Day 3/3']);
+  });
+
+  it('counts a holiday from before the weeks shown, when the leave began earlier', async () => {
+    // Wednesday 25 November to Wednesday 2 December, the Thursday a holiday: five working days, and the chips on the
+    // 30th, 1st and 2nd are the 3rd, 4th and 5th. Without that Thursday they would read 4, 5 and 6.
+    vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
+      if (path === '/leaves')
+        return {
+          data: leavesEnvelope([
+            {
+              ...adaThreeDays,
+              startDate: '2026-11-25',
+              endDate: '2026-12-02',
+              days: 5,
+            },
+          ]),
+        };
+      if (path === '/holidays')
+        return {
+          data: holidaysEnvelope([
+            {
+              ...holidayRows[1],
+              holidayDate: '2026-11-26',
+              name: 'Founders Day',
+            },
+          ]),
+        };
+      if (path === '/projects') return { data: projectsEnvelope() };
+      if (path === '/config') return { data: configEnvelope(configRow) };
+      throw new Error(`unexpected GET ${path}`);
+    }) as never);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    await waitFor(() =>
+      expect(dayMarks(table)).toEqual(['Day 3/5', 'Day 4/5', 'Day 5/5'])
+    );
+  });
+});
+
+describe('LeaveCalendar: today', () => {
+  // Only the date is faked: the queries and their timers stay real.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 16, 12, 0, 0));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const todayBoxes = (table: ReturnType<typeof within>) =>
+    table
+      .getAllByRole('cell')
+      .filter((cell) => cell.getAttribute('aria-current') === 'date');
+
+  it('outlines the box of today, marks its number and says so in words', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+
+    const boxes = todayBoxes(table);
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toHaveClass('outline-2');
+    expect(within(boxes[0]).getByText('16')).toHaveClass('bg-navy');
+    expect(within(boxes[0]).getByText('Today')).toHaveClass('sr-only');
+  });
+
+  it('marks no box in a month that does not show today', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2027-03" />);
+    const table = await grid();
+
+    expect(todayBoxes(table)).toHaveLength(0);
   });
 });

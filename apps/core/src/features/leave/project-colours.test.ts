@@ -1,12 +1,18 @@
 import { projectRows } from '@/test/fixtures/projects';
 import { projectRowsSchema } from '@/features/projects/schema';
+import { HOLIDAY_COLOURS } from './holiday-colours';
 import {
+  APPROVED_OPACITY,
+  HIGHLIGHT_OPACITY,
   NO_ACTIVE_PROJECT,
+  approvedFill,
+  highlightFill,
   OTHER_COLOUR,
   PROJECT_COLOURS,
   legendOf,
   legendKeyOf,
   projectCode,
+  tint,
 } from './project-colours';
 
 const [website, mobile, legacy] = projectRowsSchema.parse(projectRows);
@@ -96,5 +102,77 @@ describe('legendKeyOf', () => {
     expect(legendKeyOf(null, legend)).toBe(NO_ACTIVE_PROJECT);
     expect(legendKeyOf(2, legend)).toBe(NO_ACTIVE_PROJECT);
     expect(legendKeyOf(99, legend)).toBe(NO_ACTIVE_PROJECT);
+  });
+});
+
+describe('tint', () => {
+  it('writes a colour code as the same colour at an opacity, with an alpha byte', () => {
+    expect(tint('#0072b2', 0.4)).toBe('#0072b266');
+    expect(tint('#e69f00', 1)).toBe('#e69f00ff');
+    expect(tint('#e69f00', 0)).toBe('#e69f0000');
+  });
+});
+
+// WCAG contrast of one sRGB colour on another, to hold the fill of an approved leave to the text drawn on it.
+const channel = (value: number) => {
+  const unit = value / 255;
+  return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+};
+const rgbOf = (hex: string) =>
+  [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+const luminance = ([r, g, b]: number[]) =>
+  0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+const over = (colour: string, opacity: number, base: string) => {
+  const top = rgbOf(colour);
+  const under = rgbOf(base);
+  return top.map((value, at) => value * opacity + under[at] * (1 - opacity));
+};
+const contrast = (a: number[], b: number[]) => {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+};
+
+describe('approvedFill and highlightFill', () => {
+  it('wash the card very lightly, and the project name more, so the name is what stands out', () => {
+    expect(APPROVED_OPACITY).toBeGreaterThanOrEqual(0.1);
+    expect(APPROVED_OPACITY).toBeLessThanOrEqual(0.2);
+    expect(HIGHLIGHT_OPACITY).toBeGreaterThanOrEqual(0.3);
+    expect(HIGHLIGHT_OPACITY).toBeGreaterThan(APPROVED_OPACITY * 2);
+    expect(approvedFill(PROJECT_COLOURS[0])).toBe(
+      tint(PROJECT_COLOURS[0], APPROVED_OPACITY)
+    );
+    expect(highlightFill(PROJECT_COLOURS[0])).toBe(
+      tint(PROJECT_COLOURS[0], HIGHLIGHT_OPACITY)
+    );
+  });
+
+  it('give the neutral grey more of itself: it is pale already, and a wash of it would not show', () => {
+    expect(approvedFill(OTHER_COLOUR)).toBe(tint(OTHER_COLOUR, 0.5));
+    expect(highlightFill(OTHER_COLOUR)).toBe(tint(OTHER_COLOUR, 1));
+  });
+
+  it('leave the text on them readable, on white, a shaded day and a holiday', () => {
+    const navy = rgbOf('#0d3a5c');
+    const days = [
+      '#ffffff',
+      '#e0e3e4',
+      HOLIDAY_COLOURS.public,
+      HOLIDAY_COLOURS.optional,
+    ];
+    const opacityOf = (fill: string) => parseInt(fill.slice(7), 16) / 255;
+    for (const colour of [...PROJECT_COLOURS, OTHER_COLOUR])
+      for (const day of days) {
+        // The name's highlight and the card's wash both carry navy text.
+        const name = over(colour, opacityOf(highlightFill(colour)), day);
+        const card = over(colour, opacityOf(approvedFill(colour)), day);
+        expect(
+          contrast(navy, name),
+          `name ${colour} over ${day}`
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrast(navy, card),
+          `card ${colour} over ${day}`
+        ).toBeGreaterThanOrEqual(4.5);
+      }
   });
 });
