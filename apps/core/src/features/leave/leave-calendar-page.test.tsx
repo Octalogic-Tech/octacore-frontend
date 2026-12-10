@@ -38,12 +38,14 @@ describe('LeaveCalendarPage', () => {
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   });
 
-  it('has the month controls and the project filter', async () => {
+  it('has the month controls and the projects at its right', async () => {
     renderWithProviders(<LeaveCalendarPage />);
     await screen.findByRole('table', { name: /leave calendar/i });
     for (const name of ['Previous month', 'Next month', 'Today']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument();
     }
-    expect(screen.getByLabelText('Project')).toBeInTheDocument();
+    expect(
+      screen.getByRole('complementary', { name: 'Projects' })
+    ).toBeInTheDocument();
   });
 });

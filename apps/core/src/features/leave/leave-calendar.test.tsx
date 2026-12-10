@@ -14,6 +14,7 @@ import {
 import { projectRows, projectsEnvelope } from '@/test/fixtures/projects';
 import { renderWithProviders } from '@/test/utils';
 import { monthLabel } from './calendar';
+import { OTHER_COLOUR, PROJECT_COLOURS } from './project-colours';
 import { LeaveCalendar } from './leave-calendar';
 
 vi.mock('@/lib/core-api', async (importOriginal) => ({
@@ -33,12 +34,12 @@ const adaThreeDays = {
 };
 const DECEMBER = [pendingLeaveRow, adaThreeDays, rejectedLeaveRow];
 
-const serve = (leaves: unknown[] = DECEMBER) =>
+const serve = (leaves: unknown[] = DECEMBER, projects?: unknown[]) =>
   vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
     if (path === '/leaves') return { data: leavesEnvelope(leaves) };
     if (path === '/holidays')
       return { data: holidaysEnvelope([holidayRows[1]]) };
-    if (path === '/projects') return { data: projectsEnvelope() };
+    if (path === '/projects') return { data: projectsEnvelope(projects) };
     if (path === '/config') return { data: configEnvelope(configRow) };
     throw new Error(`unexpected GET ${path}`);
   }) as never);
@@ -136,29 +137,6 @@ describe('LeaveCalendar', () => {
     await waitFor(() =>
       expect(table.getAllByText('Not a working day')).toHaveLength(5)
     );
-  });
-
-  it('narrows to one project', async () => {
-    const user = userEvent.setup();
-    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
-    const table = await grid();
-    await table.findAllByText('Ada L. · Casual');
-    const select = screen.getByLabelText('Project');
-    expect(
-      within(select)
-        .getAllByRole('option')
-        .map((option) => option.textContent)
-    ).toEqual([
-      'All projects',
-      ...projectRows
-        .map((project) => project.name)
-        .sort((a, b) => a.localeCompare(b)),
-    ]);
-    await user.selectOptions(select, 'Website');
-    expect(table.queryByText('Ada L. · Casual')).not.toBeInTheDocument();
-    expect(table.getByText(/Grace H\./)).toBeInTheDocument();
-    await user.selectOptions(select, 'All projects');
-    expect(table.getAllByText('Ada L. · Casual')).toHaveLength(3);
   });
 
   it('moves to the next month and asks for that month’s weeks', async () => {
@@ -270,5 +248,218 @@ describe('LeaveCalendar', () => {
       })
     ).toBeInTheDocument();
     void ada;
+  });
+});
+
+// Two active projects, one on hold: Billing (4, BIL) and Website (1, WEB) are in the legend; Mobile app is not.
+const BILLING = { ...projectRows[0], id: 4, name: 'Billing', key: 'BIL' };
+const THREE = [projectRows[0], BILLING, projectRows[1]];
+const billingLeave = {
+  ...leaveRows[1],
+  id: 50,
+  personId: 50,
+  person: { id: 50, name: 'Bea Cole' },
+  startDate: '2026-12-09',
+  endDate: '2026-12-09',
+  days: 1,
+  projectId: 4,
+  project: { id: 4, name: 'Billing' },
+};
+const onHoldLeave = {
+  ...billingLeave,
+  id: 51,
+  personId: 51,
+  person: { id: 51, name: 'Dan Fox' },
+  projectId: 2,
+  project: { id: 2, name: 'Mobile app' },
+};
+const PROJECT_LEAVES = [...DECEMBER, billingLeave, onHoldLeave];
+
+const legend = () => screen.getByRole('complementary', { name: 'Projects' });
+const entry = (name: RegExp | string) =>
+  within(legend()).getByRole('button', { name });
+
+describe('LeaveCalendar: the projects at its right', () => {
+  beforeEach(() => {
+    serve(PROJECT_LEAVES, THREE);
+  });
+
+  it('lists the active projects, A to Z, each with its code, and leaves out the ones on hold', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    await grid();
+    await within(legend()).findByRole('button', { name: /Website/ });
+    expect(
+      within(legend())
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(['BIL Billing', 'WEB Website', 'No active project']);
+    expect(within(legend()).queryByText('Mobile app')).not.toBeInTheDocument();
+  });
+
+  it('gives each project its own colour, in the legend', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    await grid();
+    await within(legend()).findByRole('button', { name: /Website/ });
+    // By id: Website (1) first, Billing (4) second. "No active project" has the neutral one.
+    expect(entry(/Website/).querySelector('[data-swatch]')).toHaveStyle({
+      backgroundColor: PROJECT_COLOURS[0],
+    });
+    expect(entry(/Billing/).querySelector('[data-swatch]')).toHaveStyle({
+      backgroundColor: PROJECT_COLOURS[1],
+    });
+    expect(
+      entry('No active project').querySelector('[data-swatch]')
+    ).toHaveStyle({
+      backgroundColor: OTHER_COLOUR,
+    });
+  });
+
+  it('marks each person on the calendar with their project’s colour and code', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    const chipOf = async (text: RegExp) =>
+      (await table.findByText(text)).closest('li') as HTMLElement;
+
+    const grace = await chipOf(/Grace H\./);
+    expect(grace.querySelector('[data-colour-bar]')).toHaveStyle({
+      backgroundColor: PROJECT_COLOURS[0],
+    });
+    expect(within(grace).getByText('WEB')).toBeInTheDocument();
+
+    const bea = await chipOf(/Bea C\./);
+    expect(bea.querySelector('[data-colour-bar]')).toHaveStyle({
+      backgroundColor: PROJECT_COLOURS[1],
+    });
+    expect(within(bea).getByText('BIL')).toBeInTheDocument();
+  });
+
+  it('says the project in words too, for anyone who cannot tell the colours apart', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    const grace = (await table.findByText(/Grace H\./)).closest(
+      'li'
+    ) as HTMLElement;
+    expect(grace).toHaveTextContent('Website');
+    expect(grace).toHaveAttribute('title', 'Website');
+  });
+
+  it('marks a leave on a project that is not active, or on none, in the neutral colour', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    const dan = (await table.findByText(/Dan F\./)).closest(
+      'li'
+    ) as HTMLElement;
+    expect(dan.querySelector('[data-colour-bar]')).toHaveStyle({
+      backgroundColor: OTHER_COLOUR,
+    });
+    // It still says which project, by its code (Mobile app has no key).
+    expect(within(dan).getByText('MOB')).toBeInTheDocument();
+    const ada = (await table.findAllByText('Ada L. · Casual'))[0].closest(
+      'li'
+    ) as HTMLElement;
+    expect(ada.querySelector('[data-colour-bar]')).toHaveStyle({
+      backgroundColor: OTHER_COLOUR,
+    });
+    expect(within(ada).queryByText(/^[A-Z]{3}$/)).not.toBeInTheDocument();
+  });
+
+  it('shows only a project’s people when it is chosen in the legend, and everyone again when it is let go', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    await table.findByText(/Bea C\./);
+    expect(entry(/Billing/)).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(entry(/Billing/));
+
+    expect(entry(/Billing/)).toHaveAttribute('aria-pressed', 'true');
+    expect(table.getByText(/Bea C\./)).toBeInTheDocument();
+    expect(table.queryByText(/Grace H\./)).not.toBeInTheDocument();
+    expect(table.queryByText('Ada L. · Casual')).not.toBeInTheDocument();
+
+    await user.click(entry(/Billing/));
+
+    expect(entry(/Billing/)).toHaveAttribute('aria-pressed', 'false');
+    expect(table.getByText(/Grace H\./)).toBeInTheDocument();
+    expect(table.getAllByText('Ada L. · Casual')).toHaveLength(3);
+  });
+
+  it('shows the people of several chosen projects together', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    await table.findByText(/Bea C\./);
+    await user.click(entry(/Billing/));
+    await user.click(entry(/Website/));
+    expect(table.getByText(/Bea C\./)).toBeInTheDocument();
+    expect(table.getByText(/Grace H\./)).toBeInTheDocument();
+    expect(table.queryByText(/Dan F\./)).not.toBeInTheDocument();
+    expect(table.queryByText('Ada L. · Casual')).not.toBeInTheDocument();
+  });
+
+  it('can show only the leave that is on no active project', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    await table.findByText(/Bea C\./);
+    await user.click(entry('No active project'));
+    expect(table.getAllByText('Ada L. · Casual')).toHaveLength(3);
+    expect(table.getByText(/Dan F\./)).toBeInTheDocument();
+    expect(table.queryByText(/Bea C\./)).not.toBeInTheDocument();
+    expect(table.queryByText(/Grace H\./)).not.toBeInTheDocument();
+  });
+
+  it('offers Show all projects once something is chosen, and it clears the choice', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    await table.findByText(/Bea C\./);
+    expect(
+      within(legend()).queryByRole('button', { name: 'Show all projects' })
+    ).not.toBeInTheDocument();
+    await user.click(entry(/Billing/));
+    await user.click(
+      within(legend()).getByRole('button', { name: 'Show all projects' })
+    );
+    expect(entry(/Billing/)).toHaveAttribute('aria-pressed', 'false');
+    expect(table.getByText(/Grace H\./)).toBeInTheDocument();
+    expect(
+      within(legend()).queryByRole('button', { name: 'Show all projects' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the choice when the month changes', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    await grid();
+    await user.click(entry(/Billing/));
+    await user.click(screen.getByRole('button', { name: 'Next month' }));
+    expect(
+      await screen.findByRole('heading', { name: 'January 2027' })
+    ).toBeInTheDocument();
+    expect(entry(/Billing/)).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('no longer has a project select in the header: the legend is the filter', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    await grid();
+    expect(screen.queryByLabelText('Project')).not.toBeInTheDocument();
+  });
+
+  it('says so when there is no active project', async () => {
+    serve(DECEMBER, [projectRows[1], projectRows[2]]);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    await grid();
+    expect(
+      await within(legend()).findByText('No active projects.')
+    ).toBeInTheDocument();
+  });
+
+  it('explains the colour mark in its key', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    await grid();
+    expect(
+      screen.getByText(/the bar and code on each name are the project/i)
+    ).toBeInTheDocument();
   });
 });
