@@ -213,6 +213,34 @@ describe('LeaveCalendar', () => {
     expect(table.getAllByText(/ · Casual/)).toHaveLength(3);
   });
 
+  it('names the people past three in words too, with whether they are pending, for anyone who cannot hover', async () => {
+    const four = ['Ann A', 'Bob B', 'Cy C', 'Di D'].map((name, index) => ({
+      ...leaveRows[1],
+      id: 40 + index,
+      personId: 40 + index,
+      person: { id: 40 + index, name },
+      startDate: '2026-12-08',
+      endDate: '2026-12-08',
+      days: 1,
+      leaveStatus: index === 3 ? 'pending' : 'approved',
+    }));
+    serve(four);
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    const table = await grid();
+    const more = (await table.findByText('+1 more')).closest(
+      'li'
+    ) as HTMLElement;
+    expect(more).toHaveTextContent('Di D (pending)');
+  });
+
+  it('says in words what a dashed chip and a shaded day mean', async () => {
+    renderWithProviders(<LeaveCalendar initialMonth="2026-12" />);
+    await grid();
+    expect(
+      screen.getByText('Dashed: pending. Shaded: not a working day.')
+    ).toBeInTheDocument();
+  });
+
   it('shows an error with a retry when the leaves cannot be read', async () => {
     vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
       if (path === '/leaves')

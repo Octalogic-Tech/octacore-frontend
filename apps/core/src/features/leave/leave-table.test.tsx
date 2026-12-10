@@ -639,6 +639,80 @@ describe('LeaveTable: deciding', () => {
     );
   });
 
+  it('reads the register again after a decision the service refused, so the row shows its real status', async () => {
+    withRequests();
+    vi.mocked(coreApi.post).mockImplementation((async () => {
+      // Someone approved it first, in Slack or on another screen.
+      serve([
+        {
+          ...pendingLeaveRow,
+          leaveStatus: 'approved',
+          decidedBy: { id: 1, name: 'Admin User' },
+        },
+        ...leaveRows,
+        rejectedLeaveRow,
+      ]);
+      throw failure(409, 'Only a pending leave can be approved');
+    }) as never);
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await user.click(
+      await screen.findByRole('button', { name: `Approve ${PENDING}` })
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Only a pending leave can be approved'
+    );
+    await waitFor(() =>
+      expect(bodyRows()[0][5]).toBe('Approved by Admin User')
+    );
+  });
+
+  it('says a decision went through, politely, and leaves keyboard focus somewhere that stays', async () => {
+    withRequests();
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await user.click(
+      await screen.findByRole('button', { name: `Approve ${PENDING}` })
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Approved the leave of Grace Hopper, 14 Dec 2026.'
+    );
+    // The Approve button is gone once the row is decided: focus must not fall to the page.
+    expect(screen.getByLabelText('Search leave')).toHaveFocus();
+  });
+
+  it('says the same for a rejection and a cancellation, once confirmed', async () => {
+    withRequests();
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await user.click(
+      await screen.findByRole('button', { name: `Reject ${PENDING}` })
+    );
+    await user.click(screen.getByRole('button', { name: 'Reject leave' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Rejected the leave of Grace Hopper, 14 Dec 2026.'
+    );
+  });
+
+  it('takes the message away when the next action starts', async () => {
+    withRequests();
+    vi.mocked(coreApi.post).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    renderWithProviders(<LeaveTable />);
+    await user.click(
+      await screen.findByRole('button', { name: `Approve ${PENDING}` })
+    );
+    await screen.findByRole('status');
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Cancel Ada Lovelace from 12 Mar 2026',
+      })
+    );
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('reads the register again after a decision, so the new status is shown', async () => {
     withRequests();
     vi.mocked(coreApi.post).mockImplementation((async () => {

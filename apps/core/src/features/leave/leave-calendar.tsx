@@ -215,6 +215,19 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
                               className="px-1.5 text-navy-80"
                             >
                               +{hidden.length} more
+                              <span className="sr-only">
+                                :{' '}
+                                {hidden
+                                  .map(
+                                    (leave) =>
+                                      `${leave.person.name}${
+                                        leave.leaveStatus === 'pending'
+                                          ? ' (pending)'
+                                          : ''
+                                      }`
+                                  )
+                                  .join(', ')}
+                              </span>
                             </li>
                           ) : null}
                         </ul>
@@ -227,6 +240,9 @@ export function LeaveCalendar({ initialMonth }: LeaveCalendarProps) {
           </table>
         </QueryBoundary>
       </div>
+      <p className="mt-3 text-small text-navy-80">
+        Dashed: pending. Shaded: not a working day.
+      </p>
     </>
   );
 }

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { LEAVE_BALANCES } from '@/features/leave/balance';
 import { coreApi, unwrap } from '@/lib/core-api';
 import { configSchema, toConfigBody, type ConfigFormValues } from './schema';
 
@@ -24,6 +25,10 @@ export function useUpdateConfig() {
         (await coreApi.patch('/config', toConfigBody(values))).data,
         configSchema
       ),
-    onSuccess: (saved) => client.setQueryData(configKey, saved),
+    onSuccess: (saved) => {
+      client.setQueryData(configKey, saved);
+      // A new rate, start date or working day changes every balance: none of them is current any more.
+      return client.invalidateQueries({ queryKey: LEAVE_BALANCES });
+    },
   });
 }

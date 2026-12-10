@@ -92,6 +92,8 @@ export function LeaveTable({ personId }: LeaveTableProps) {
   } | null>(null);
   // The service's words when a decision is refused (a leave already decided elsewhere), or ours.
   const [failure, setFailure] = useState<string | null>(null);
+  // What a decision that went through says, for whoever cannot see the row change ("Approved the leave of ...").
+  const [announcement, setAnnouncement] = useState<string | null>(null);
   const [form, setForm] = useState<{ open: boolean; leave?: LeaveRow }>({
     open: false,
   });
@@ -115,10 +117,19 @@ export function LeaveTable({ personId }: LeaveTableProps) {
       leave.dayPart === 'full' ? '' : `, ${dayPartLabel(leave).toLowerCase()}`
     }${leave.leaveStatus === 'approved' ? '' : ` (${leave.leaveStatus})`}`;
 
+  const decided = (leave: LeaveRow, past: string) =>
+    setAnnouncement(
+      `${past} the leave of ${leave.person.name}, ${leaveDates(leave)}.`
+    );
+
   async function approve(leave: LeaveRow) {
     setFailure(null);
+    setAnnouncement(null);
     try {
       await decide.mutateAsync({ id: leave.id, action: 'approve' });
+      decided(leave, 'Approved');
+      // The Approve button is gone once the row is decided: keep keyboard focus on something that stays.
+      document.getElementById('leave-search')?.focus();
     } catch (error) {
       setFailure(serviceMessage(error) ?? GENERAL_FAILURE);
     }
@@ -168,6 +179,14 @@ export function LeaveTable({ personId }: LeaveTableProps) {
           className="mb-4 text-small font-semibold text-foreground"
         >
           {failure}
+        </p>
+      ) : null}
+      {announcement ? (
+        <p
+          role="status"
+          className="mb-4 text-small font-semibold text-foreground"
+        >
+          {announcement}
         </p>
       ) : null}
 
@@ -270,6 +289,7 @@ export function LeaveTable({ personId }: LeaveTableProps) {
                               icon={LuX}
                               onClick={() => {
                                 setFailure(null);
+                                setAnnouncement(null);
                                 setToDecide({ leave, action: 'reject' });
                               }}
                             />
@@ -281,6 +301,7 @@ export function LeaveTable({ personId }: LeaveTableProps) {
                             icon={LuBan}
                             onClick={() => {
                               setFailure(null);
+                              setAnnouncement(null);
                               setToDecide({ leave, action: 'cancel' });
                             }}
                           />
@@ -331,11 +352,15 @@ export function LeaveTable({ personId }: LeaveTableProps) {
         failureMessage={serviceMessage}
         fallbackFocusId="leave-search"
         onConfirm={async () => {
-          if (toDecide)
-            await decide.mutateAsync({
-              id: toDecide.leave.id,
-              action: toDecide.action,
-            });
+          if (!toDecide) return;
+          await decide.mutateAsync({
+            id: toDecide.leave.id,
+            action: toDecide.action,
+          });
+          decided(
+            toDecide.leave,
+            toDecide.action === 'reject' ? 'Rejected' : 'Cancelled'
+          );
         }}
       />
 

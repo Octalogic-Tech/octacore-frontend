@@ -43,6 +43,19 @@ function useRefreshLeaves() {
 }
 
 /**
+ * A refusal that says the leave is not as the page shows it (409: already decided, or no longer editable; 404: gone)
+ * is read again, so the row shows what it really is instead of staying wrong until a reload. Any other failure says
+ * nothing about the leave.
+ */
+function useRefreshWhenRefused() {
+  const refresh = useRefreshLeaves();
+  return (error: unknown) => {
+    const status = statusOf(error);
+    if (status === 409 || status === 404) void refresh();
+  };
+}
+
+/**
  * Adds the leave (no id) or edits it. The answer is not read: once the service has saved, a schema mismatch on the
  * returned row must not look like a failed save (a retry would add the leave twice, and the service would refuse the
  * second as overlapping the first). An edit leaves the person out: the person of a leave cannot change, and the
@@ -50,6 +63,7 @@ function useRefreshLeaves() {
  */
 export function useSaveLeave() {
   const refresh = useRefreshLeaves();
+  const refreshWhenRefused = useRefreshWhenRefused();
   return useMutation({
     mutationFn: async ({
       id,
@@ -79,6 +93,10 @@ export function useSaveLeave() {
       }
     },
     onSuccess: refresh,
+    // Only an edit: a new leave refused for overlapping days leaves everything on the page as it was.
+    onError: (error, { id }) => {
+      if (id !== undefined) refreshWhenRefused(error);
+    },
   });
 }
 
@@ -106,10 +124,12 @@ export type LeaveAction = 'approve' | 'reject' | 'cancel';
  */
 export function useLeaveAction() {
   const refresh = useRefreshLeaves();
+  const refreshWhenRefused = useRefreshWhenRefused();
   return useMutation({
     mutationFn: async ({ id, action }: { id: number; action: LeaveAction }) => {
       await coreApi.post(`/leaves/${id}/${action}`);
     },
     onSuccess: refresh,
+    onError: refreshWhenRefused,
   });
 }

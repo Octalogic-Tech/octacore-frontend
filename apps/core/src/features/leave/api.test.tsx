@@ -171,6 +171,31 @@ describe('useLeaveAction', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
   });
 
+  it.each([409, 404])(
+    'reads the lists again after a %s, so the row shows what the leave really is',
+    async (status) => {
+      serve({ status, data: { statusCode: status, message: 'refused' } });
+      const { client, result } = setup(() => useLeaveAction());
+      const invalidate = vi.spyOn(client, 'invalidateQueries');
+      await expect(
+        act(() => result.current.mutateAsync({ id: 7, action: 'approve' }))
+      ).rejects.toBeTruthy();
+      const keys = invalidate.mock.calls.map((call) => call[0]?.queryKey);
+      expect(keys).toContainEqual(['leaves']);
+      expect(keys).toContainEqual(['leave-balances']);
+    }
+  );
+
+  it('does not read the lists again after a failure that says nothing about the leave', async () => {
+    serve({ status: 500, data: { statusCode: 500, message: 'Boom' } });
+    const { client, result } = setup(() => useLeaveAction());
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await expect(
+      act(() => result.current.mutateAsync({ id: 7, action: 'approve' }))
+    ).rejects.toBeTruthy();
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
   it('fails when the service refuses, so the page can show its message', async () => {
     serve({
       status: 409,
@@ -251,6 +276,21 @@ describe('useSaveLeave', () => {
     const { result } = setup(() => useSaveLeave());
     await act(() => result.current.mutateAsync({ id: 3, body }));
     expect(sentBody(adapter)).toHaveProperty('reason', null);
+  });
+
+  it('reads the lists again when an edit is refused because the leave is not as it was (409, 404)', async () => {
+    serve({
+      status: 409,
+      data: { statusCode: 409, message: 'A rejected leave cannot be edited' },
+    });
+    const { client, result } = setup(() => useSaveLeave());
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await expect(
+      act(() => result.current.mutateAsync({ id: 3, body }))
+    ).rejects.toBeTruthy();
+    expect(
+      invalidate.mock.calls.map((call) => call[0]?.queryKey)
+    ).toContainEqual(['leaves']);
   });
 
   it('does not read the answer, so one it does not know cannot look like a failed save', async () => {
