@@ -4,6 +4,7 @@ import { AxiosError } from 'axios';
 import { coreApi } from '@/lib/core-api';
 import { clientsEnvelope } from '@/test/fixtures/clients';
 import { countriesEnvelope } from '@/test/fixtures/countries';
+import { peopleEnvelope } from '@/test/fixtures/people';
 import { projectRows } from '@/test/fixtures/projects';
 import { technologiesEnvelope } from '@/test/fixtures/technologies';
 import { renderWithProviders } from '@/test/utils';
@@ -36,6 +37,7 @@ beforeEach(() => {
     if (path === '/clients') return { data: clientsEnvelope() };
     if (path === '/countries') return { data: countriesEnvelope() };
     if (path === '/technologies') return { data: technologiesEnvelope() };
+    if (path === '/people') return { data: peopleEnvelope() };
     throw new Error(`unexpected GET ${path}`);
   }) as never);
 });
@@ -74,6 +76,7 @@ describe('ProjectFormDialog: adding', () => {
       projectStatus: 'active',
       startDate: null,
       endDate: null,
+      managerId: null,
       technologyIds: [],
     });
   });
@@ -106,6 +109,7 @@ describe('ProjectFormDialog: adding', () => {
       projectStatus: 'active',
       startDate: null,
       endDate: null,
+      managerId: null,
       technologyIds: [],
     });
   });
@@ -167,6 +171,7 @@ describe('ProjectFormDialog: editing', () => {
       projectStatus: 'active',
       startDate: '2026-01-01',
       endDate: null,
+      managerId: 1,
       technologyIds: [2, 1],
     });
   });
@@ -202,6 +207,7 @@ describe('ProjectFormDialog: editing', () => {
       projectStatus: 'completed',
       startDate: '2025-03-01',
       endDate: '2025-09-30',
+      managerId: null,
       technologyIds: [],
     });
   });
@@ -317,6 +323,7 @@ describe('ProjectFormDialog: key and billing address', () => {
       projectStatus: 'active',
       startDate: null,
       endDate: null,
+      managerId: null,
       technologyIds: [],
     });
   });
@@ -943,5 +950,47 @@ describe('ProjectFormDialog: billing country', () => {
 
       expect(sentenceOf()).toBe(CLIENT_COUNTRY_SENTENCE);
     });
+  });
+});
+
+describe('ProjectFormDialog: the manager', () => {
+  it('offers every person A to Z after No manager, none chosen for a new project', async () => {
+    openDialog();
+    await screen.findByRole('option', { name: 'Ada Lovelace' });
+    expect(
+      within(screen.getByLabelText('Manager'))
+        .getAllByRole('option')
+        .map((option) => option.textContent)
+    ).toEqual(['No manager', 'Ada Lovelace', 'Grace Hopper', 'Linus Torvalds']);
+    expect(screen.getByLabelText('Manager')).toHaveValue('');
+  });
+
+  it('opens an existing project on its manager', async () => {
+    openDialog({ project: website });
+    await screen.findByRole('option', { name: 'Ada Lovelace' });
+    expect(screen.getByLabelText('Manager')).toHaveValue('1');
+  });
+
+  it('sends the manager as a number, and null for none, which clears it', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog({ project: website });
+    await screen.findByRole('option', { name: 'Grace Hopper' });
+    await user.selectOptions(screen.getByLabelText('Manager'), 'Grace Hopper');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.patch).toHaveBeenCalledWith(
+      '/projects/1',
+      expect.objectContaining({ managerId: 2 })
+    );
+    onOpenChange.mockClear();
+    vi.mocked(coreApi.patch).mockClear();
+    await user.selectOptions(screen.getByLabelText('Manager'), 'No manager');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.patch).toHaveBeenCalledWith(
+      '/projects/1',
+      expect.objectContaining({ managerId: null })
+    );
   });
 });

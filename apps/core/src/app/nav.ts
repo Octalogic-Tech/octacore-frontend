@@ -29,6 +29,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'People', to: '/resources/people' },
       { label: 'Allocation', to: '/resources/allocation' },
       { label: 'Leave', to: '/resources/leave' },
+      { label: 'Calendar', to: '/resources/calendar' },
     ],
   },
   {

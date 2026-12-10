@@ -68,6 +68,8 @@ const project = (
   projectStatusLabel: 'Active',
   startDate: null,
   endDate: null,
+  managerId: null,
+  manager: null,
   technologies: [],
   clientName: client?.name ?? '',
   projectType: null,

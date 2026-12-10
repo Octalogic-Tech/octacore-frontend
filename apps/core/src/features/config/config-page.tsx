@@ -1,11 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useEffect, useState, type ReactNode } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { PageHeader } from '@/components/page-header';
 import { QueryBoundary } from '@/components/query-boundary';
 import { Button } from '@/components/ui/button';
+import { ChoiceChip } from '@/components/ui/choice-chip';
 import { Field, fieldA11y } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Arm } from '@/components/ui/marks';
 import { Panel } from '@/components/ui/panel';
 import { Textarea } from '@/components/ui/textarea';
 import { serviceMessage, statusOf } from '@/lib/core-api';
@@ -18,6 +20,17 @@ import {
 } from './schema';
 
 const GENERIC_FAILURE = 'That did not save. Try again.';
+
+// The days of the week, Monday first, as the service counts them (ISO: 1 Monday to 7 Sunday), written as text.
+const WEEKDAY_CHOICES = [
+  { value: '1', label: 'Mon' },
+  { value: '2', label: 'Tue' },
+  { value: '3', label: 'Wed' },
+  { value: '4', label: 'Thu' },
+  { value: '5', label: 'Fri' },
+  { value: '6', label: 'Sat' },
+  { value: '7', label: 'Sun' },
+] as const;
 
 /** The service's own message for a 422, except its request-validation catch-all, which reads like a framework. */
 function failureMessage(error: unknown): string {
@@ -62,6 +75,7 @@ function ConfigForm({ config }: { config: Config }) {
   >(null);
   const {
     register,
+    control,
     handleSubmit,
     reset,
     formState: { errors, isSubmitting, isDirty, dirtyFields },
@@ -180,6 +194,83 @@ function ConfigForm({ config }: { config: Config }) {
         hint="The company part of a new invoice number, for example OCTA. Changing it starts numbering again at 001 under the new prefix."
       >
         {text('invoiceNumberPrefix', 'Prefix', 'config-invoice-number-prefix')}
+      </Section>
+
+      <Section
+        id="config-leave"
+        title="Leave"
+        hint="What each person earns, and how a leave counts its days. A new rate also changes past balances."
+      >
+        {text(
+          'casualLeavePerMonth',
+          'Casual leave a month',
+          'config-casual-per-month',
+          {
+            hint: 'Days earned on the 1st of each month, 0 to 31. Two decimals at most.',
+          }
+        )}
+        {text(
+          'sickLeavePerMonth',
+          'Sick leave a month',
+          'config-sick-per-month',
+          {
+            hint: 'Days earned on the 1st of each month, 0 to 31. Two decimals at most.',
+          }
+        )}
+        <Field
+          label="Leave start date"
+          htmlFor="config-leave-start-date"
+          error={errors.leaveStartDate?.message}
+          hint="Opening balances are taken at the start of this day. Until it is set, balances are not available."
+          className="sm:col-span-2"
+        >
+          <Input
+            {...fieldA11y(
+              'config-leave-start-date',
+              errors.leaveStartDate?.message
+            )}
+            {...register('leaveStartDate')}
+            type="date"
+          />
+        </Field>
+        <Controller
+          control={control}
+          name="workingWeekdays"
+          render={({ field }) => (
+            <fieldset className="grid content-start gap-2 sm:col-span-2">
+              <legend className="mb-1 flex min-h-6 items-center gap-2 text-small font-semibold text-foreground">
+                <Arm className="w-3 text-rule" />
+                Working days
+              </legend>
+              <div className="flex flex-wrap gap-2">
+                {WEEKDAY_CHOICES.map((day) => (
+                  <ChoiceChip
+                    key={day.value}
+                    checked={field.value.includes(day.value)}
+                    onChange={(event) =>
+                      field.onChange(
+                        event.target.checked
+                          ? [...field.value, day.value].sort()
+                          : field.value.filter((value) => value !== day.value)
+                      )
+                    }
+                  >
+                    {day.label}
+                  </ChoiceChip>
+                ))}
+              </div>
+              {errors.workingWeekdays?.message ? (
+                <p role="alert" className="text-small text-foreground">
+                  {errors.workingWeekdays.message}
+                </p>
+              ) : (
+                <p className="text-small text-navy-72">
+                  A leave leaves the other days out when it counts.
+                </p>
+              )}
+            </fieldset>
+          )}
+        />
       </Section>
 
       {outcome && 'failure' in outcome ? (

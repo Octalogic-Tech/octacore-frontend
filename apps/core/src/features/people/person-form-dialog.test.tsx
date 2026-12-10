@@ -1,6 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { AxiosError } from 'axios';
 import { coreApi } from '@/lib/core-api';
+import { localToday } from '@/lib/format';
+import { balanceEnvelope, leaveBalanceRows } from '@/test/fixtures/leaves';
 import { createdPersonEnvelope, personRows } from '@/test/fixtures/people';
 import { technologiesEnvelope } from '@/test/fixtures/technologies';
 import { renderWithProviders } from '@/test/utils';
@@ -33,6 +36,14 @@ function openDialog(person?: PersonRow) {
 beforeEach(() => {
   vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
     if (path === '/technologies') return { data: technologiesEnvelope() };
+    // Ada has 2 casual and half a sick day left today, Grace 5.5 casual and is 1.5 days over on sick leave.
+    const balance = /^\/leaves\/balances\/(\d+)$/.exec(path);
+    if (balance)
+      return {
+        data: balanceEnvelope(
+          leaveBalanceRows.find((row) => row.personId === Number(balance[1]))
+        ),
+      };
     throw new Error(`unexpected GET ${path}`);
   }) as never);
 });
@@ -77,6 +88,7 @@ describe('PersonFormDialog: adding', () => {
       imageLink: 'https://example.com/margaret.png',
       contractLink: 'https://example.com/margaret.pdf',
       monthlySalaryPaise: 8_400_000,
+      slackUserId: null,
       technologyIds: [],
     });
   });
@@ -125,6 +137,7 @@ describe('PersonFormDialog: adding', () => {
       imageLink: null,
       contractLink: null,
       monthlySalaryPaise: null,
+      slackUserId: null,
       technologyIds: [],
     });
   });
@@ -266,6 +279,7 @@ describe('PersonFormDialog: editing', () => {
       imageLink: 'https://example.com/ada.png',
       contractLink: 'https://example.com/ada-contract.pdf',
       monthlySalaryPaise: 9_200_000,
+      slackUserId: 'U0123ABCD',
       technologyIds: [2, 1],
     });
   });
@@ -434,5 +448,285 @@ describe('PersonFormDialog: technologies', () => {
         'No technologies yet. Add some on the Technologies page.'
       )
     ).toBeInTheDocument();
+  });
+});
+
+describe('PersonFormDialog: the Slack ID', () => {
+  const failure = (status: number, message: string) =>
+    new AxiosError('failed', 'ERR_BAD_REQUEST', undefined, null, {
+      status,
+      data: { statusCode: status, message, data: null },
+      statusText: String(status),
+      headers: {},
+      config: {} as never,
+    });
+
+  it('has a Slack ID field, empty for a new person', () => {
+    openDialog();
+    expect(screen.getByLabelText('Slack member ID')).toHaveValue('');
+  });
+
+  it('posts the Slack ID', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue({
+      data: createdPersonEnvelope(7),
+    });
+    const user = userEvent.setup();
+    openDialog();
+    await user.type(screen.getByLabelText('Name'), 'Margaret Hamilton');
+    await user.type(screen.getByLabelText('Slack member ID'), 'U0123ABCD');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.post).toHaveBeenCalledWith(
+      '/people',
+      expect.objectContaining({ slackUserId: 'U0123ABCD' })
+    );
+  });
+
+  it('sends no Slack ID as null, so editing a person can unlink them', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog(ada);
+    expect(screen.getByLabelText('Slack member ID')).toHaveValue('U0123ABCD');
+    await user.clear(screen.getByLabelText('Slack member ID'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.patch).toHaveBeenCalledWith(
+      '/people/1',
+      expect.objectContaining({ slackUserId: null })
+    );
+  });
+
+  it('says what is wrong with a Slack ID, and sends nothing', async () => {
+    const user = userEvent.setup();
+    openDialog();
+    await user.type(screen.getByLabelText('Name'), 'Margaret');
+    await user.type(screen.getByLabelText('Slack member ID'), 'margaret');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText('Use a Slack member ID, like U0123ABCD')
+    ).toBeInTheDocument();
+    expect(coreApi.post).not.toHaveBeenCalled();
+  });
+
+  it('shows the service’s own words when the Slack ID is already linked, and stays open', async () => {
+    vi.mocked(coreApi.post).mockRejectedValue(
+      failure(409, 'That Slack user is already linked to another person')
+    );
+    const user = userEvent.setup();
+    openDialog();
+    await user.type(screen.getByLabelText('Name'), 'Margaret');
+    await user.type(screen.getByLabelText('Slack member ID'), 'U0123ABCD');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That Slack user is already linked to another person'
+    );
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+});
+
+describe('PersonFormDialog: the leave balances as they stand today', () => {
+  const CASUAL = 'Casual leave balance';
+  const SICK = 'Sick leave balance';
+  const SETUP = 'Set the leave start date under Admin, Config first';
+  const failure = (status: number, message: string) =>
+    new AxiosError('failed', 'ERR_BAD_REQUEST', undefined, null, {
+      status,
+      data: { statusCode: status, message, data: null },
+      statusText: String(status),
+      headers: {},
+      config: {} as never,
+    });
+  /** Answers every balance read with `error`, and the rest as the other tests do. */
+  const failBalances = (error: unknown) =>
+    vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
+      if (path === '/technologies') return { data: technologiesEnvelope() };
+      throw error;
+    }) as never);
+
+  it('offers a balance of each type on a new person, empty: none is sent unless one is typed', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue({
+      data: createdPersonEnvelope(7),
+    });
+    const user = userEvent.setup();
+    openDialog();
+    expect(screen.getByLabelText(CASUAL)).toHaveValue('');
+    expect(screen.getByLabelText(SICK)).toHaveValue('');
+    expect(screen.queryByLabelText(/opening balance/i)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Name'), 'Margaret');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    const body = vi.mocked(coreApi.post).mock.calls[0][1] as object;
+    expect(Object.keys(body)).not.toEqual(
+      expect.arrayContaining(['casualBalance'])
+    );
+  });
+
+  it('posts the balances typed for a new person as numbers, as of today', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue({
+      data: createdPersonEnvelope(7),
+    });
+    const user = userEvent.setup();
+    openDialog();
+    await user.type(screen.getByLabelText('Name'), 'Margaret Hamilton');
+    await user.type(screen.getByLabelText(CASUAL), '2.5');
+    await user.type(screen.getByLabelText(SICK), '-1');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.post).toHaveBeenCalledWith(
+      '/people',
+      expect.objectContaining({
+        casualBalance: 2.5,
+        sickBalance: -1,
+        balanceAsOf: localToday(),
+      })
+    );
+  });
+
+  it('opens an edit on the balance the person has today, read for the browser’s day', async () => {
+    openDialog(ada);
+
+    expect(await screen.findByLabelText(CASUAL)).toHaveValue('2');
+    expect(screen.getByLabelText(SICK)).toHaveValue('0.5');
+    expect(coreApi.get).toHaveBeenCalledWith('/leaves/balances/1', {
+      params: { asOf: localToday() },
+    });
+  });
+
+  it('saves a changed balance as the new current value: that type only, as of the day it was read', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog(ada);
+    await user.clear(await screen.findByLabelText(CASUAL));
+    await user.type(screen.getByLabelText(CASUAL), '10');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+
+    const body = vi.mocked(coreApi.patch).mock.calls[0][1] as Record<
+      string,
+      unknown
+    >;
+    expect(body).toMatchObject({
+      casualBalance: 10,
+      balanceAsOf: localToday(),
+    });
+    expect(body).not.toHaveProperty('sickBalance');
+    expect(body).not.toHaveProperty('casualOpeningDays');
+  });
+
+  it('sends no balance when the balances were left alone, so an edit of something else needs no leave start date', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog(ada);
+    await screen.findByLabelText(CASUAL);
+    await user.clear(screen.getByLabelText('Phone'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+
+    const body = vi.mocked(coreApi.patch).mock.calls[0][1] as Record<
+      string,
+      unknown
+    >;
+    for (const key of ['casualBalance', 'sickBalance', 'balanceAsOf'])
+      expect(body).not.toHaveProperty(key);
+  });
+
+  it('keeps what it showed as the baseline if the balances move while the dialog is open', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    const { client } = openDialog(ada);
+    expect(await screen.findByLabelText(CASUAL)).toHaveValue('2');
+    // Someone approves a leave: the service now says 1, but the form was not touched.
+    const moved = {
+      ...leaveBalanceRows[0],
+      casual: { ...leaveBalanceRows[0].casual, balance: 1 },
+    };
+    vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
+      if (path === '/technologies') return { data: technologiesEnvelope() };
+      return { data: balanceEnvelope(moved) };
+    }) as never);
+    await client.invalidateQueries({ queryKey: ['leave-balances'] });
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+
+    // The field still says 2 and was not changed, so it is not sent: a stale 2 must not overwrite the 1.
+    expect(vi.mocked(coreApi.patch).mock.calls[0][1]).not.toHaveProperty(
+      'casualBalance'
+    );
+  });
+
+  it('says the balances cannot be set yet, in the service’s words, and still saves the rest', async () => {
+    failBalances(failure(503, SETUP));
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog(grace);
+
+    expect(await screen.findByText(SETUP)).toBeInTheDocument();
+    expect(screen.queryByLabelText(CASUAL)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(vi.mocked(coreApi.patch).mock.calls[0][1]).not.toHaveProperty(
+      'casualBalance'
+    );
+  });
+
+  it('says the balances could not be read when the read fails in some other way', async () => {
+    failBalances(new Error('down'));
+    openDialog(grace);
+
+    expect(
+      await screen.findByText('The leave balances could not be loaded.')
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText(CASUAL)).not.toBeInTheDocument();
+  });
+
+  it('says the balances are loading until the service answers', () => {
+    vi.mocked(coreApi.get).mockImplementation((async (path: string) => {
+      if (path === '/technologies') return { data: technologiesEnvelope() };
+      return new Promise(() => undefined);
+    }) as never);
+    openDialog(grace);
+
+    expect(screen.getByText('Loading the leave balances…')).toBeInTheDocument();
+    expect(screen.queryByLabelText(CASUAL)).not.toBeInTheDocument();
+  });
+
+  it('says what is wrong with a balance, and sends nothing', async () => {
+    const user = userEvent.setup();
+    openDialog();
+    await user.type(screen.getByLabelText('Name'), 'Margaret');
+    await user.type(screen.getByLabelText(SICK), '1.234');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText('Use -365 to 365 days, with up to two decimals')
+    ).toBeInTheDocument();
+    expect(coreApi.post).not.toHaveBeenCalled();
+  });
+
+  it('accepts a balance of two decimals', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue({
+      data: createdPersonEnvelope(7),
+    });
+    const user = userEvent.setup();
+    openDialog();
+    await user.type(screen.getByLabelText('Name'), 'Margaret');
+    await user.type(screen.getByLabelText(CASUAL), '2.25');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.post).toHaveBeenCalledWith(
+      '/people',
+      expect.objectContaining({ casualBalance: 2.25 })
+    );
+  });
+
+  it('shows the service’s words, and stays open, when a balance is sent before the leave start date is set', async () => {
+    vi.mocked(coreApi.post).mockRejectedValue(failure(503, SETUP));
+    const user = userEvent.setup();
+    openDialog();
+    await user.type(screen.getByLabelText('Name'), 'Margaret');
+    await user.type(screen.getByLabelText(CASUAL), '3');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(SETUP);
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 });

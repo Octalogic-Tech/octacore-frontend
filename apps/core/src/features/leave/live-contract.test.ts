@@ -1,6 +1,13 @@
-import { personRowSchema } from '@/features/people/schema';
+import {
+  personRowSchema,
+  toFormValues as toPersonFormValues,
+  toPersonBody,
+} from '@/features/people/schema';
+import { projectRowSchema } from '@/features/projects/schema';
 import { unwrap } from '@/lib/core-api';
 import { signInLive, type LiveSend } from '@/test/live-api';
+import { leaveBalanceSchema } from './balance';
+import { holidayRowSchema } from './holiday-schema';
 import {
   leaveRowSchema,
   leaveRowsSchema,
@@ -73,6 +80,15 @@ describe.skipIf(!base)('the running core service, leave', () => {
         endDate: '2026-03-14',
         leaveType: 'sick',
         reason: 'Fever',
+        // Recorded by hand: approved by the signed-in admin, its working days counted (a Thursday and a Friday: the
+        // Saturday is not worked), a whole day, against no project.
+        leaveStatus: 'approved',
+        dayPart: 'full',
+        days: 2,
+        projectId: null,
+        project: null,
+        decidedBy: { id: expect.any(Number), name: expect.any(String) },
+        decidedDate: expect.any(String),
       });
 
       // A single day has the same date in both, and a reason left out comes back null, read as empty.
@@ -239,14 +255,24 @@ describe.skipIf(!base)('the running core service, leave', () => {
     const ada = await createPerson('Leave Ada');
     const ben = await createPerson('Leave Ben');
     try {
+      // Six working days, Monday 6 April to Monday 13 April 2026: a weekend alone has no working day to take.
+      const days = [
+        '2026-04-06',
+        '2026-04-07',
+        '2026-04-08',
+        '2026-04-09',
+        '2026-04-10',
+        '2026-04-13',
+      ];
       for (const [index, type] of [
         'casual',
         'sick',
         'earned',
         'unpaid',
         'other',
+        'wfh',
       ].entries()) {
-        const day = `2026-04-0${index + 1}`;
+        const day = days[index];
         const saved = await send(
           'POST',
           '/leaves',
@@ -258,10 +284,10 @@ describe.skipIf(!base)('the running core service, leave', () => {
       const sameDays = await send(
         'POST',
         '/leaves',
-        formBody(ben.id, '2026-04-01', '2026-04-05')
+        formBody(ben.id, '2026-04-06', '2026-04-13')
       );
       expect(sameDays.status).toBe(201);
-      expect(await leavesOf(ada.id)).toHaveLength(5);
+      expect(await leavesOf(ada.id)).toHaveLength(6);
       expect(await leavesOf(ben.id)).toHaveLength(1);
     } finally {
       expect((await send('DELETE', `/people/${ada.id}`)).status).toBe(200);
@@ -310,6 +336,251 @@ describe.skipIf(!base)('the running core service, leave', () => {
       expect(await leavesOf(person.id)).toEqual([]);
     } finally {
       expect((await send('DELETE', `/people/${person.id}`)).status).toBe(200);
+    }
+  });
+
+  it('sets a balance as it stands on a day, from the body the people form sends', async () => {
+    // A month earns 0.75 casual and 0.5 sick day, from 1 December. The person joined earlier, so on 20 December one
+    // credit of each has been made.
+    const before = (await (await send('GET', '/config')).json()).data;
+    expect(
+      (
+        await send('PATCH', '/config', {
+          casualLeavePerMonth: 0.75,
+          sickLeavePerMonth: 0.5,
+          leaveStartDate: '2026-12-01',
+          workingWeekdays: [1, 2, 3, 4, 5],
+        })
+      ).status
+    ).toBe(200);
+    const person = await createPerson('Balance check');
+    try {
+      // The form's own builder, so the service is shown what the page sends: only the balances typed, and the day.
+      const body = toPersonBody(
+        {
+          ...toPersonFormValues(),
+          name: 'Balance check',
+          joinDate: '2026-01-05',
+          casualBalance: '2.33',
+          sickBalance: '-1',
+        },
+        null,
+        '2026-12-20'
+      );
+      const patched = await send('PATCH', `/people/${person.id}`, body);
+      expect(patched.status).toBe(200);
+      // The opening balances that get there: 2.33 - 0.75 = 1.58 (two decimals), -1 - 0.5 = -1.5.
+      expect(unwrap(await patched.json(), personRowSchema)).toMatchObject({
+        casualOpeningDays: 1.58,
+        sickOpeningDays: -1.5,
+      });
+      const balance = unwrap(
+        await (
+          await send('GET', `/leaves/balances/${person.id}?asOf=2026-12-20`)
+        ).json(),
+        leaveBalanceSchema
+      );
+      expect(balance.casual.balance).toBe(2.33);
+      expect(balance.sick.balance).toBe(-1);
+
+      // An edit that sends no balance leaves the opening balances as they are.
+      const renamed = await send(
+        'PATCH',
+        `/people/${person.id}`,
+        toPersonBody({
+          ...toPersonFormValues(),
+          name: 'Balance check, renamed',
+          joinDate: '2026-01-05',
+        })
+      );
+      expect(renamed.status).toBe(200);
+      expect(unwrap(await renamed.json(), personRowSchema)).toMatchObject({
+        casualOpeningDays: 1.58,
+        sickOpeningDays: -1.5,
+      });
+
+      // Both a balance and an opening balance of one type is refused, in words.
+      const both = await send('PATCH', `/people/${person.id}`, {
+        casualBalance: 1,
+        casualOpeningDays: 1,
+      });
+      expect(both.status).toBe(422);
+    } finally {
+      await send('DELETE', `/people/${person.id}`);
+      await send('PATCH', '/config', {
+        casualLeavePerMonth: before.casualLeavePerMonth,
+        sickLeavePerMonth: before.sickLeavePerMonth,
+        leaveStartDate: before.leaveStartDate,
+        workingWeekdays: before.workingWeekdays,
+      });
+    }
+  });
+
+  it('requests, counts working days, approves once, reads the balance, cancels, and names a manager', async () => {
+    // The policy this test needs, and what to put back afterwards.
+    const before = (await (await send('GET', '/config')).json()).data;
+    const patched = await send('PATCH', '/config', {
+      casualLeavePerMonth: 1,
+      sickLeavePerMonth: 0.5,
+      leaveStartDate: '2026-12-01',
+      workingWeekdays: [1, 2, 3, 4, 5],
+    });
+    expect(patched.status).toBe(200);
+
+    const person = unwrap(
+      await (
+        await send('POST', '/people', {
+          name: 'Leave workflow',
+          joinDate: '2026-01-05',
+          slackUserId: ' u0live0001 ',
+          casualOpeningDays: 3,
+          sickOpeningDays: 0,
+        })
+      ).json(),
+      personRowSchema
+    );
+    let holidayId: number | undefined;
+    let projectId: number | undefined;
+    try {
+      // The Slack ID comes back in capitals, and the opening days as numbers.
+      expect(person).toMatchObject({
+        slackUserId: 'U0LIVE0001',
+        casualOpeningDays: 3,
+        sickOpeningDays: 0,
+      });
+
+      // A holiday on Friday 25 December: the leave Thursday to Monday takes two working days, not five.
+      const holiday = await send('POST', '/holidays', {
+        holidayDate: '2026-12-25',
+        name: 'Christmas',
+      });
+      expect(holiday.status).toBe(201);
+      const christmas = unwrap(await holiday.json(), holidayRowSchema);
+      holidayId = christmas.id;
+      // A holiday is public unless said otherwise.
+      expect(christmas.holidayType).toBe('public');
+
+      const request = await send('POST', '/leaves', {
+        personId: person.id,
+        startDate: '2026-12-24',
+        endDate: '2026-12-28',
+        leaveType: 'casual',
+        dayPart: 'full',
+        projectId: null,
+        leaveStatus: 'pending',
+      });
+      expect(request.status).toBe(201);
+      const pending = unwrap(await request.json(), leaveRowSchema);
+      expect(pending).toMatchObject({
+        leaveStatus: 'pending',
+        days: 2,
+        decidedBy: null,
+        decidedDate: null,
+      });
+
+      // A pending leave already counts against what is available, but not against the balance.
+      const balanceOf = async () =>
+        unwrap(
+          await (
+            await send('GET', `/leaves/balances/${person.id}?asOf=2026-12-15`)
+          ).json(),
+          leaveBalanceSchema
+        );
+      expect((await balanceOf()).casual).toEqual({
+        opening: 3,
+        accrued: 1,
+        used: 0,
+        pending: 2,
+        balance: 4,
+        available: 2,
+      });
+
+      // Approving records who, takes the days from the balance, and a second approval changes nothing.
+      const approved = await send('POST', `/leaves/${pending.id}/approve`);
+      expect(approved.status).toBe(200);
+      const decided = unwrap(await approved.json(), leaveRowSchema);
+      expect(decided.leaveStatus).toBe('approved');
+      expect(decided.decidedBy).not.toBeNull();
+      const again = await send('POST', `/leaves/${pending.id}/approve`);
+      expect(again.status).toBe(409);
+      expect(await again.json()).toMatchObject({
+        message: 'Only a pending leave can be approved',
+      });
+      expect(
+        unwrap(
+          await (await send('GET', `/leaves/${pending.id}`)).json(),
+          leaveRowSchema
+        ).decidedDate
+      ).toBe(decided.decidedDate);
+      expect((await balanceOf()).casual).toMatchObject({
+        used: 2,
+        pending: 0,
+        balance: 2,
+        available: 2,
+      });
+
+      // The filters the calendar and the status filter use.
+      const idsOf = async (query: string) =>
+        unwrap(
+          await (await send('GET', `/leaves?${query}`)).json(),
+          leaveRowsSchema
+        ).map((row) => row.id);
+      expect(await idsOf(`personId=${person.id}&leaveStatus=approved`)).toEqual(
+        [pending.id]
+      );
+      expect(
+        await idsOf(`personId=${person.id}&from=2026-12-28&to=2026-12-31`)
+      ).toEqual([pending.id]);
+      expect(
+        await idsOf(`personId=${person.id}&from=2026-12-29&to=2026-12-31`)
+      ).toEqual([]);
+
+      // Cancelling frees the days and gives the balance back.
+      const cancelled = await send('POST', `/leaves/${pending.id}/cancel`);
+      expect(cancelled.status).toBe(200);
+      expect(unwrap(await cancelled.json(), leaveRowSchema).leaveStatus).toBe(
+        'cancelled'
+      );
+      expect((await balanceOf()).casual).toMatchObject({
+        used: 0,
+        balance: 4,
+      });
+
+      // A project can be managed by a person, who comes back embedded and is cleared when they are deleted.
+      const project = unwrap(
+        await (
+          await send('POST', '/projects', {
+            name: 'Leave workflow project',
+            billingType: 'retainer',
+            projectType: 'product',
+            managerId: person.id,
+          })
+        ).json(),
+        projectRowSchema
+      );
+      projectId = project.id;
+      expect(project.manager).toEqual({
+        id: person.id,
+        name: 'Leave workflow',
+      });
+    } finally {
+      expect((await send('DELETE', `/people/${person.id}`)).status).toBe(200);
+      if (projectId !== undefined) {
+        const gone = unwrap(
+          await (await send('GET', `/projects/${projectId}`)).json(),
+          projectRowSchema
+        );
+        expect(gone.manager).toBeNull();
+        await send('DELETE', `/projects/${projectId}`);
+      }
+      if (holidayId !== undefined)
+        await send('DELETE', `/holidays/${holidayId}`);
+      await send('PATCH', '/config', {
+        casualLeavePerMonth: before.casualLeavePerMonth,
+        sickLeavePerMonth: before.sickLeavePerMonth,
+        leaveStartDate: before.leaveStartDate,
+        workingWeekdays: before.workingWeekdays,
+      });
     }
   });
 });

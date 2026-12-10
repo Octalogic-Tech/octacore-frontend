@@ -1408,3 +1408,23 @@ describe('ProjectDetailPage: what was received', () => {
     expect(popup).toHaveTextContent('₹250.00');
   });
 });
+
+describe('ProjectDetailPage: the manager', () => {
+  it('shows the project’s manager among its facts, and a dash when there is none', async () => {
+    const { unmount } = renderAt('/projects/1');
+    await screen.findByRole('heading', { level: 1, name: 'Website' });
+    expect(fact('Project manager')).toHaveTextContent('Ada Lovelace');
+    unmount();
+
+    serve({
+      project: projectEnvelope({
+        ...projectRows[0],
+        managerId: null,
+        manager: null,
+      }),
+    });
+    renderAt('/projects/1');
+    await screen.findByRole('heading', { level: 1, name: 'Website' });
+    expect(fact('Project manager')).toHaveTextContent('—');
+  });
+});

@@ -16,6 +16,10 @@ export const configRow = {
   companyStateName: 'Goa',
   companyStateCode: '30',
   invoiceNumberPrefix: 'OCTA',
+  casualLeavePerMonth: 1,
+  sickLeavePerMonth: 0.5,
+  leaveStartDate: '2026-12-01',
+  workingWeekdays: [1, 2, 3, 4, 5],
   updatedDate: '2026-12-04T08:00:00.000000Z',
 };
 
