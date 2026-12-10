@@ -5,7 +5,7 @@ import {
   type LeaveFigures,
 } from '@/features/leave/balance';
 import { formatBalance, formatDays } from '@/features/leave/format';
-import { formatDate } from '@/lib/format';
+import { formatDate, localToday } from '@/lib/format';
 
 const configLink =
   'inline-flex min-h-11 items-center font-semibold decoration-teal decoration-2 underline-offset-[0.25em] hover:underline focus-visible:underline';
@@ -30,7 +30,9 @@ function Figures({ label, figures }: { label: string; figures: LeaveFigures }) {
 
 /** A person's casual and sick leave balance today, as the service computes it. */
 export function PersonBalance({ personId }: { personId: number }) {
-  const balance = useLeaveBalance(personId);
+  // As of the browser's today, like the Balances tab: the service's own default is the UTC day, which near midnight is not
+  // the day the person looking at the page is in.
+  const balance = useLeaveBalance(personId, localToday());
   const setup = balanceSetupMessage(balance.error);
 
   return (

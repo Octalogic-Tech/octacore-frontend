@@ -59,13 +59,23 @@ export function useLeaveBalances(asOf?: string) {
   });
 }
 
-/** One person's balance, for their own page. */
-export function useLeaveBalance(personId: number) {
+/** One person's balance, for their own page, as of `asOf` (a `YYYY-MM-DD` day; the service's today when left out). */
+export function useLeaveBalance(personId: number, asOf?: string) {
   return useQuery({
-    queryKey: [...LEAVE_BALANCES, 'person', personId] as const,
+    queryKey: [
+      ...LEAVE_BALANCES,
+      'person',
+      personId,
+      ...(asOf ? [asOf] : []),
+    ] as const,
     queryFn: async () =>
       unwrap(
-        (await coreApi.get(`/leaves/balances/${personId}`)).data,
+        (
+          await coreApi.get(
+            `/leaves/balances/${personId}`,
+            asOf === undefined ? undefined : { params: { asOf } }
+          )
+        ).data,
         leaveBalanceSchema
       ),
   });

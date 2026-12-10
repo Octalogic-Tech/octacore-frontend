@@ -129,6 +129,20 @@ describe('useLeaveBalance', () => {
       method: 'get',
       url: '/leaves/balances/1',
     });
+    expect(adapter.calls[0].params).toBeUndefined();
+  });
+
+  it('asks as of a day when given one, under its own key', async () => {
+    const adapter = serve({ status: 200, data: balanceEnvelope() });
+    const { client, result } = setup(() => useLeaveBalance(1, '2026-12-11'));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(adapter.calls[0].params).toEqual({ asOf: '2026-12-11' });
+    expect(client.getQueryCache().getAll()[0].queryKey).toEqual([
+      'leave-balances',
+      'person',
+      1,
+      '2026-12-11',
+    ]);
   });
 
   it('shares the balances prefix, so one write refreshes the list and the person', async () => {

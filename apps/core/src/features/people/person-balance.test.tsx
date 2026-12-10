@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react';
 import { AxiosError } from 'axios';
 import { coreApi } from '@/lib/core-api';
+import { localToday } from '@/lib/format';
 import { balanceEnvelope } from '@/test/fixtures/leaves';
 import { renderWithProviders } from '@/test/utils';
 import { PersonBalance } from './person-balance';
@@ -30,7 +31,10 @@ describe('PersonBalance', () => {
     } as never);
     renderWithProviders(<PersonBalance personId={1} />);
     expect(await screen.findByText('Casual')).toBeInTheDocument();
-    expect(coreApi.get).toHaveBeenCalledWith('/leaves/balances/1');
+    // As of the browser's today, as the Balances tab is, not the service's (which is the UTC day).
+    expect(coreApi.get).toHaveBeenCalledWith('/leaves/balances/1', {
+      params: { asOf: localToday() },
+    });
     expect(screen.getByText('2.0 days')).toBeInTheDocument();
     expect(screen.getByText(/1 pending, 1\.0 available/)).toBeInTheDocument();
     expect(screen.getByText('Sick')).toBeInTheDocument();
