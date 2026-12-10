@@ -59,6 +59,9 @@ describe('row schema', () => {
       imageLink: '',
       contractLink: '',
       monthlySalaryPaise: null,
+      slackUserId: '',
+      casualOpeningDays: 0,
+      sickOpeningDays: 0,
       technologies: [],
     });
   });
@@ -160,6 +163,9 @@ describe('toFormValues', () => {
       imageLink: 'https://example.com/ada.png',
       contractLink: 'https://example.com/ada-contract.pdf',
       monthlySalary: '85000.00',
+      slackUserId: 'U0123ABCD',
+      casualOpeningDays: '3',
+      sickOpeningDays: '0',
       technologyIds: ['2', '1'],
     });
   });
@@ -211,6 +217,9 @@ describe('toPersonBody', () => {
       imageLink: null,
       contractLink: null,
       monthlySalaryPaise: null,
+      slackUserId: null,
+      casualOpeningDays: 0,
+      sickOpeningDays: 0,
       technologyIds: [],
     });
   });
@@ -244,6 +253,9 @@ describe('toPersonBody', () => {
       imageLink: null,
       contractLink: null,
       monthlySalaryPaise: 9_250_000,
+      slackUserId: null,
+      casualOpeningDays: 0,
+      sickOpeningDays: 1.5,
       technologyIds: [3],
     });
   });
@@ -283,5 +295,95 @@ describe('personMatches', () => {
     expect(personMatches(ada, '85000')).toBe(false);
     expect(personMatches(ada, '2024')).toBe(false);
     expect(personMatches(ada, 'contract')).toBe(false);
+  });
+});
+
+describe('the Slack ID and the opening leave balances', () => {
+  it('reads the Slack ID (empty when not linked) and the opening balances in days', () => {
+    expect(ada.slackUserId).toBe('U0123ABCD');
+    expect(grace.slackUserId).toBe('');
+    expect(ada.casualOpeningDays).toBe(3);
+    expect(grace.sickOpeningDays).toBe(1.5);
+  });
+
+  it.each([
+    ['no opening balance', { casualOpeningDays: undefined }],
+    ['an opening balance that is not a number', { sickOpeningDays: '1' }],
+  ])('refuses a person with %s', (_label, change) => {
+    expect(
+      personRowsSchema.safeParse([{ ...personRows[0], ...change }]).success
+    ).toBe(false);
+  });
+
+  it.each([
+    '',
+    'U0123ABCD',
+    'W0123ABCD',
+    'u0123abcd',
+    ' U0123ABCD ',
+    'UABCDEF',
+  ])('accepts %j as a Slack ID, or none', (slackUserId) => {
+    expect(messages(form({ slackUserId }))).toEqual([]);
+  });
+
+  it.each([
+    'X0123ABCD',
+    'U12',
+    'U 0123ABCD',
+    'U0123-ABCD',
+    'U' + 'A'.repeat(21),
+  ])('refuses %j as a Slack ID', (slackUserId) => {
+    expect(messages(form({ slackUserId }))).toEqual([
+      'Use a Slack member ID, like U0123ABCD',
+    ]);
+  });
+
+  it.each(['0', '3.5', '-1', '365', '-365', '  2  ', '0.5'])(
+    'accepts %j opening days',
+    (value) => {
+      expect(
+        messages(form({ casualOpeningDays: value, sickOpeningDays: value }))
+      ).toEqual([]);
+    }
+  );
+
+  it.each(['', 'many', '365.1', '-365.1', '1.25', '1,5', '1e2'])(
+    'refuses %j opening days, on either type',
+    (value) => {
+      const message = 'Use -365 to 365 days, with one decimal at most';
+      expect(messages(form({ casualOpeningDays: value }))).toEqual([message]);
+      expect(messages(form({ sickOpeningDays: value }))).toEqual([message]);
+    }
+  );
+
+  it('opens a new person with no Slack ID and no opening days, and an existing one as text', () => {
+    expect(toFormValues()).toMatchObject({
+      slackUserId: '',
+      casualOpeningDays: '0',
+      sickOpeningDays: '0',
+    });
+    expect(toFormValues(ada)).toMatchObject({
+      slackUserId: 'U0123ABCD',
+      casualOpeningDays: '3',
+      sickOpeningDays: '0',
+    });
+    expect(toFormValues(grace).sickOpeningDays).toBe('1.5');
+  });
+
+  it('sends the Slack ID trimmed and none as null, and the opening days as numbers', () => {
+    expect(
+      toPersonBody(
+        form({
+          slackUserId: ' u0123abcd ',
+          casualOpeningDays: '2.5',
+          sickOpeningDays: '-1',
+        })
+      )
+    ).toMatchObject({
+      slackUserId: 'u0123abcd',
+      casualOpeningDays: 2.5,
+      sickOpeningDays: -1,
+    });
+    expect(toPersonBody(form()).slackUserId).toBeNull();
   });
 });

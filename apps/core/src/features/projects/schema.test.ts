@@ -496,6 +496,7 @@ describe('toProjectBody', () => {
       projectStatus: 'active',
       startDate: null,
       endDate: null,
+      managerId: null,
       technologyIds: [],
     });
     expect(
@@ -557,6 +558,7 @@ describe('toProjectFormValues', () => {
       projectStatus: 'active',
       startDate: '2026-01-01',
       endDate: '',
+      managerId: '1',
       technologyIds: ['2', '1'],
     });
   });

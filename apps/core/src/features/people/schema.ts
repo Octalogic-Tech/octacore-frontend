@@ -19,6 +19,11 @@ export const personRowSchema = z.object({
   contractLink: z.string().nullable().transform(nullToEmpty),
   // Whole INR paise per month.
   monthlySalaryPaise: z.number().int().nullable(),
+  // The Slack member ID the Slack side finds the person by (empty when not linked), and what they had of each leave
+  // type at the start of the leave start date, in days: it may be negative.
+  slackUserId: z.string().nullable().transform(nullToEmpty),
+  casualOpeningDays: z.number(),
+  sickOpeningDays: z.number(),
   technologies: z.array(z.object({ id: z.number().int(), name: z.string() })),
 });
 
@@ -38,6 +43,13 @@ export function personMatches(person: PersonRow, query: string): boolean {
   ].some((text) => text.toLowerCase().includes(needle));
 }
 
+// A Slack member ID: a U or a W, then 6 to 20 letters or digits. Any case: the service writes it in capitals.
+const SLACK_ID = /^[UW][A-Z0-9]{6,20}$/i;
+
+/** Opening days: -365 to 365 with one decimal at most, as the service takes them. */
+const openingDaysAreValid = (value: string) =>
+  /^-?\d+(\.\d)?$/.test(value) && Math.abs(Number(value)) <= 365;
+
 // Every field is text, so a blank field can be told from a typed one. The dates are what a date input holds:
 // `YYYY-MM-DD`, or '' when empty.
 export const personFormSchema = z
@@ -52,10 +64,31 @@ export const personFormSchema = z
     // Rupees and paise, as text, not a number input: a comma or a currency sign must be told what is wrong, not
     // dropped. Empty means none on file.
     monthlySalary: z.string().trim(),
+    // A Slack member ID like U0123ABCD, in any case (the service upper-cases it); empty is not linked.
+    slackUserId: z.string().trim(),
+    // Days, as text: one decimal at most, -365 to 365. Always filled: 0 is none.
+    casualOpeningDays: z.string().trim(),
+    sickOpeningDays: z.string().trim(),
     // The ids of the ticked technologies, as the checkbox values.
     technologyIds: z.array(z.string()),
   })
   .superRefine((values, context) => {
+    if (values.slackUserId !== '' && !SLACK_ID.test(values.slackUserId)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['slackUserId'],
+        message: 'Use a Slack member ID, like U0123ABCD',
+      });
+    }
+    for (const field of ['casualOpeningDays', 'sickOpeningDays'] as const) {
+      if (!openingDaysAreValid(values[field])) {
+        context.addIssue({
+          code: 'custom',
+          path: [field],
+          message: 'Use -365 to 365 days, with one decimal at most',
+        });
+      }
+    }
     if (values.email !== '' && !z.email().safeParse(values.email).success) {
       context.addIssue({
         code: 'custom',
@@ -84,6 +117,9 @@ export const emptyPersonForm: PersonFormValues = {
   imageLink: '',
   contractLink: '',
   monthlySalary: '',
+  slackUserId: '',
+  casualOpeningDays: '0',
+  sickOpeningDays: '0',
   technologyIds: [],
 };
 
@@ -101,6 +137,9 @@ export function toFormValues(person?: PersonRow): PersonFormValues {
       person.monthlySalaryPaise === null
         ? ''
         : toAmountText(person.monthlySalaryPaise),
+    slackUserId: person.slackUserId,
+    casualOpeningDays: String(person.casualOpeningDays),
+    sickOpeningDays: String(person.sickOpeningDays),
     technologyIds: person.technologies.map((technology) =>
       String(technology.id)
     ),
@@ -117,6 +156,11 @@ export interface PersonBody {
   contractLink: string | null;
   /** Whole INR paise; the form holds rupees and paise. */
   monthlySalaryPaise: number | null;
+  /** Null unlinks the person from Slack. */
+  slackUserId: string | null;
+  /** In days, as the service takes them. */
+  casualOpeningDays: number;
+  sickOpeningDays: number;
   /** The whole set, always sent: an empty list clears the person's technologies. */
   technologyIds: number[];
 }
@@ -133,6 +177,9 @@ export function toPersonBody(values: PersonFormValues): PersonBody {
     contractLink: orNull(values.contractLink),
     monthlySalaryPaise:
       values.monthlySalary === '' ? null : parseAmount(values.monthlySalary),
+    slackUserId: orNull(values.slackUserId.trim()),
+    casualOpeningDays: Number(values.casualOpeningDays),
+    sickOpeningDays: Number(values.sickOpeningDays),
     technologyIds: values.technologyIds.map(Number),
   };
 }

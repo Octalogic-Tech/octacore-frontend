@@ -17,6 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useClients } from '@/features/clients/api';
 import { useCountries } from '@/features/countries/api';
 import { countryPickerOptions } from '@/features/countries/options';
+import { usePeople } from '@/features/people/api';
 import { useTechnologies } from '@/features/technologies/api';
 import { serviceMessage, statusOf } from '@/lib/core-api';
 import { useSaveProject } from './api';
@@ -55,6 +56,7 @@ export function ProjectFormDialog({
   const clients = useClients();
   const countries = useCountries();
   const technologies = useTechnologies();
+  const people = usePeople();
   const save = useSaveProject();
   const [failure, setFailure] = useState<'failed' | 'removed' | null>(null);
   const {
@@ -140,6 +142,21 @@ export function ProjectFormDialog({
   }, [technologies.data, project]);
 
   const keyField = register('key');
+
+  // Every person, A to Z. The project's own manager is always an option, so a people list that is still loading or has
+  // failed cannot blank the select and clear the manager on save.
+  const managerOptions = useMemo(() => {
+    const options = (people.data ?? []).map((person) => ({
+      id: person.id,
+      label: person.name,
+    }));
+    if (
+      project?.manager &&
+      !options.some((option) => option.id === project.manager?.id)
+    )
+      options.push({ id: project.manager.id, label: project.manager.name });
+    return options.sort((a, b) => a.label.localeCompare(b.label));
+  }, [people.data, project]);
 
   const submit = handleSubmit(async (values) => {
     setFailure(null);
@@ -350,6 +367,28 @@ export function ProjectFormDialog({
               {...register('endDate')}
               type="date"
             />
+          </Field>
+          <Field
+            label="Manager"
+            htmlFor="project-manager"
+            error={errors.managerId?.message}
+            hint={
+              people.isError
+                ? 'People could not be loaded.'
+                : 'Who is told when someone on this project asks for leave.'
+            }
+          >
+            <Select
+              {...fieldA11y('project-manager', errors.managerId?.message)}
+              {...register('managerId')}
+            >
+              <option value="">No manager</option>
+              {managerOptions.map((option) => (
+                <option key={option.id} value={String(option.id)}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
           </Field>
           <Controller
             control={control}

@@ -13,6 +13,7 @@ import { Field, fieldA11y } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Arm } from '@/components/ui/marks';
 import { useTechnologies } from '@/features/technologies/api';
+import { serviceMessage } from '@/lib/core-api';
 import { useSavePerson } from './api';
 import {
   emptyPersonForm,
@@ -40,7 +41,8 @@ export function PersonFormDialog({
 }: PersonFormDialogProps) {
   const technologies = useTechnologies();
   const save = useSavePerson();
-  const [failed, setFailed] = useState(false);
+  // The service's own words when it wrote them for people (a Slack ID already linked to someone), or ours.
+  const [failure, setFailure] = useState<string | null>(null);
   const {
     register,
     control,
@@ -55,7 +57,7 @@ export function PersonFormDialog({
   useEffect(() => {
     if (open) {
       reset(toFormValues(person));
-      setFailed(false);
+      setFailure(null);
     }
   }, [open, person, reset]);
 
@@ -74,11 +76,11 @@ export function PersonFormDialog({
   }, [technologies.data, person]);
 
   const submit = handleSubmit(async (values) => {
-    setFailed(false);
+    setFailure(null);
     try {
       await save.mutateAsync({ id: person?.id, body: toPersonBody(values) });
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailure(serviceMessage(error) ?? 'That did not save. Try again.');
       return;
     }
     onOpenChange(false);
@@ -196,6 +198,53 @@ export function PersonFormDialog({
               autoComplete="off"
             />
           </Field>
+          <Field
+            label="Slack member ID"
+            htmlFor="person-slack-user-id"
+            error={errors.slackUserId?.message}
+            hint="Like U0123ABCD: how Slack finds this person. Leave empty to unlink."
+          >
+            <Input
+              {...fieldA11y(
+                'person-slack-user-id',
+                errors.slackUserId?.message
+              )}
+              {...register('slackUserId')}
+              autoComplete="off"
+            />
+          </Field>
+          <Field
+            label="Casual leave, opening balance"
+            htmlFor="person-casual-opening"
+            error={errors.casualOpeningDays?.message}
+            hint="Days at the start of the leave start date in Config. Negative if overdrawn."
+          >
+            <Input
+              {...fieldA11y(
+                'person-casual-opening',
+                errors.casualOpeningDays?.message
+              )}
+              {...register('casualOpeningDays')}
+              inputMode="decimal"
+              autoComplete="off"
+            />
+          </Field>
+          <Field
+            label="Sick leave, opening balance"
+            htmlFor="person-sick-opening"
+            error={errors.sickOpeningDays?.message}
+            hint="Days at the start of the leave start date in Config. Negative if overdrawn."
+          >
+            <Input
+              {...fieldA11y(
+                'person-sick-opening',
+                errors.sickOpeningDays?.message
+              )}
+              {...register('sickOpeningDays')}
+              inputMode="decimal"
+              autoComplete="off"
+            />
+          </Field>
           <Controller
             control={control}
             name="technologyIds"
@@ -239,12 +288,12 @@ export function PersonFormDialog({
               </fieldset>
             )}
           />
-          {failed ? (
+          {failure ? (
             <p
               role="alert"
               className="text-small font-semibold text-foreground"
             >
-              That did not save. Try again.
+              {failure}
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-3">

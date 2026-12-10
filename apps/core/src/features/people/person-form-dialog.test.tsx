@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { AxiosError } from 'axios';
 import { coreApi } from '@/lib/core-api';
 import { createdPersonEnvelope, personRows } from '@/test/fixtures/people';
 import { technologiesEnvelope } from '@/test/fixtures/technologies';
@@ -77,6 +78,9 @@ describe('PersonFormDialog: adding', () => {
       imageLink: 'https://example.com/margaret.png',
       contractLink: 'https://example.com/margaret.pdf',
       monthlySalaryPaise: 8_400_000,
+      slackUserId: null,
+      casualOpeningDays: 0,
+      sickOpeningDays: 0,
       technologyIds: [],
     });
   });
@@ -125,6 +129,9 @@ describe('PersonFormDialog: adding', () => {
       imageLink: null,
       contractLink: null,
       monthlySalaryPaise: null,
+      slackUserId: null,
+      casualOpeningDays: 0,
+      sickOpeningDays: 0,
       technologyIds: [],
     });
   });
@@ -266,6 +273,9 @@ describe('PersonFormDialog: editing', () => {
       imageLink: 'https://example.com/ada.png',
       contractLink: 'https://example.com/ada-contract.pdf',
       monthlySalaryPaise: 9_200_000,
+      slackUserId: 'U0123ABCD',
+      casualOpeningDays: 3,
+      sickOpeningDays: 0,
       technologyIds: [2, 1],
     });
   });
@@ -434,5 +444,103 @@ describe('PersonFormDialog: technologies', () => {
         'No technologies yet. Add some on the Technologies page.'
       )
     ).toBeInTheDocument();
+  });
+});
+
+describe('PersonFormDialog: the Slack ID and the opening leave balances', () => {
+  const failure = (status: number, message: string) =>
+    new AxiosError('failed', 'ERR_BAD_REQUEST', undefined, null, {
+      status,
+      data: { statusCode: status, message, data: null },
+      statusText: String(status),
+      headers: {},
+      config: {} as never,
+    });
+
+  it('has a Slack ID field and an opening balance of each type, which start empty and at zero', () => {
+    openDialog();
+    expect(screen.getByLabelText('Slack member ID')).toHaveValue('');
+    expect(screen.getByLabelText('Casual leave, opening balance')).toHaveValue(
+      '0'
+    );
+    expect(screen.getByLabelText('Sick leave, opening balance')).toHaveValue(
+      '0'
+    );
+  });
+
+  it('posts the Slack ID and the opening balances, the days as numbers', async () => {
+    vi.mocked(coreApi.post).mockResolvedValue({
+      data: createdPersonEnvelope(7),
+    });
+    const user = userEvent.setup();
+    openDialog();
+    await user.type(screen.getByLabelText('Name'), 'Margaret Hamilton');
+    await user.type(screen.getByLabelText('Slack member ID'), 'U0123ABCD');
+    await user.clear(screen.getByLabelText('Casual leave, opening balance'));
+    await user.type(
+      screen.getByLabelText('Casual leave, opening balance'),
+      '2.5'
+    );
+    await user.clear(screen.getByLabelText('Sick leave, opening balance'));
+    await user.type(screen.getByLabelText('Sick leave, opening balance'), '-1');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.post).toHaveBeenCalledWith(
+      '/people',
+      expect.objectContaining({
+        slackUserId: 'U0123ABCD',
+        casualOpeningDays: 2.5,
+        sickOpeningDays: -1,
+      })
+    );
+  });
+
+  it('sends no Slack ID as null, so editing a person can unlink them', async () => {
+    vi.mocked(coreApi.patch).mockResolvedValue(saved);
+    const user = userEvent.setup();
+    openDialog(ada);
+    expect(screen.getByLabelText('Slack member ID')).toHaveValue('U0123ABCD');
+    await user.clear(screen.getByLabelText('Slack member ID'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(coreApi.patch).toHaveBeenCalledWith(
+      '/people/1',
+      expect.objectContaining({ slackUserId: null })
+    );
+  });
+
+  it('says what is wrong with a Slack ID or an opening balance, and sends nothing', async () => {
+    const user = userEvent.setup();
+    openDialog();
+    await user.type(screen.getByLabelText('Name'), 'Margaret');
+    await user.type(screen.getByLabelText('Slack member ID'), 'margaret');
+    await user.clear(screen.getByLabelText('Sick leave, opening balance'));
+    await user.type(
+      screen.getByLabelText('Sick leave, opening balance'),
+      '1.25'
+    );
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText('Use a Slack member ID, like U0123ABCD')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Use -365 to 365 days, with one decimal at most')
+    ).toBeInTheDocument();
+    expect(coreApi.post).not.toHaveBeenCalled();
+  });
+
+  it('shows the service’s own words when the Slack ID is already linked, and stays open', async () => {
+    vi.mocked(coreApi.post).mockRejectedValue(
+      failure(409, 'That Slack user is already linked to another person')
+    );
+    const user = userEvent.setup();
+    openDialog();
+    await user.type(screen.getByLabelText('Name'), 'Margaret');
+    await user.type(screen.getByLabelText('Slack member ID'), 'U0123ABCD');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That Slack user is already linked to another person'
+    );
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 });
