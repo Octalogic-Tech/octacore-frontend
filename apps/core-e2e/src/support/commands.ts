@@ -29,7 +29,9 @@ Cypress.Commands.add('navLink', (label: string) => {
         cy.get(`${nav} button[aria-controls="${list.attr('id')}"]`).click();
       }
     });
-  return cy.get(nav).contains('a', label).scrollIntoView().should('be.visible');
+  cy.get(nav).contains('a', label).scrollIntoView();
+  // A new chain from `cy`: it is unsafe to chain assertions after scrollIntoView, and this re-queries the link.
+  return cy.get(nav).contains('a', label).should('be.visible');
 });
 
 export {};
