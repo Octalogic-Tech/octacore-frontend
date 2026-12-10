@@ -1,10 +1,11 @@
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/page-header';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { HolidaysTable } from './holidays-table';
 import { LeaveTable } from './leave-table';
 
 // The page's tabs, in order. The chosen one is the `tab` in the address, so a reload, Back or a link lands on it.
-const TABS = ['requests'] as const;
+const TABS = ['requests', 'holidays'] as const;
 type Tab = (typeof TABS)[number];
 const tabOf = (value: string | null): Tab =>
   TABS.find((tab) => tab === value) ?? 'requests';
@@ -27,9 +28,13 @@ export function LeavePage() {
       <Tabs value={tab} onValueChange={showTab}>
         <TabsList aria-label="Leave sections">
           <TabsTrigger value="requests">Requests</TabsTrigger>
+          <TabsTrigger value="holidays">Holidays</TabsTrigger>
         </TabsList>
         <TabsContent value="requests">
           <LeaveTable />
+        </TabsContent>
+        <TabsContent value="holidays">
+          <HolidaysTable />
         </TabsContent>
       </Tabs>
     </>

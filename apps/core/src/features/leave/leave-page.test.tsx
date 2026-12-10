@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { coreApi } from '@/lib/core-api';
+import { holidaysEnvelope } from '@/test/fixtures/holidays';
 import { leaveRows, leavesEnvelope } from '@/test/fixtures/leaves';
 import { peopleEnvelope } from '@/test/fixtures/people';
 import { projectsEnvelope } from '@/test/fixtures/projects';
@@ -17,6 +18,7 @@ beforeEach(() => {
     if (path === '/leaves') return { data: leavesEnvelope() };
     if (path === '/people') return { data: peopleEnvelope() };
     if (path === '/projects') return { data: projectsEnvelope() };
+    if (path === '/holidays') return { data: holidaysEnvelope() };
     throw new Error(`unexpected GET ${path}`);
   }) as never);
 });
@@ -66,5 +68,24 @@ describe('LeavePage', () => {
       screen.getByRole('tab', { name: 'Requests', selected: true })
     ).toBeInTheDocument();
     await screen.findByRole('table', { name: 'Leave' });
+  });
+
+  it('has a Holidays tab, and the address says which tab is open', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LeavePage />);
+    await user.click(screen.getByRole('tab', { name: 'Holidays' }));
+    expect(
+      await screen.findByRole('table', { name: 'Holidays' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('tab', { name: 'Holidays', selected: true })
+    ).toBeInTheDocument();
+  });
+
+  it('opens on the Holidays tab from the address', async () => {
+    renderWithProviders(<LeavePage />, { route: '/?tab=holidays' });
+    expect(
+      await screen.findByRole('table', { name: 'Holidays' })
+    ).toBeInTheDocument();
   });
 });
